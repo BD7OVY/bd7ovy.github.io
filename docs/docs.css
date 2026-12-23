@@ -47,55 +47,8 @@
   line-height: 1.8;
 }
 
-.docs-glossary {
-  font-size: 12.5px;
-  color: #666;
-  line-height: 1.85;
-  padding: 12px 16px;
-  background: #fafafa;
-  border: 1px solid #f0f0f0;
-  border-radius: 8px;
-  margin: 20px 0 28px;
-}
-
-.docs-glossary b { color: #1a1a1a; }
-
-.docs-index {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 44px;
-}
-
-.docs-index a {
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
-  padding: 14px 18px;
-  border: 1px solid #f0f0f0;
-  border-radius: 8px;
-  background: #fafafa;
-  text-decoration: none;
-  color: #1a1a1a;
-  transition: border-color 0.2s, background 0.2s;
-}
-
-.docs-index a:hover { border-color: #ff5577; background: #fff; }
-
-.di-num {
-  font-family: "JetBrains Mono", "Consolas", "Monaco", monospace;
-  font-size: 12px;
-  color: #ff5577;
-  flex-shrink: 0;
-}
-
-.di-name { font-size: 15px; font-weight: 600; }
-.di-desc { font-size: 12.5px; color: #888; margin-left: auto; }
-.di-arrow { font-size: 15px; color: #999; }
-
 .doc-card {
-  padding: 40px 0;
-  border-top: 1px solid #f0f0f0;
+  padding: 32px 0 0;
   scroll-margin-top: 24px;
 }
 
@@ -178,14 +131,9 @@
 
 /* 文档页布局 */
 .doc-main { flex: 1; }
-.docs-index a.active { border-color: #ff5577; background: #fff; }
-.docs-index a.active .di-name { color: #000; }
-.doc-card { scroll-margin-top: 24px; }
 
 /* 响应式适配 */
 @media (max-width: 768px) {
   .docs-section { padding: 48px 20px 64px; }
-  .docs-index a { flex-wrap: wrap; gap: 6px 12px; }
-  .di-desc { margin-left: 0; flex-basis: 100%; }
   .doc-grid { grid-template-columns: 1fr; }
 }
