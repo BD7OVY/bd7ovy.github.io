@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>销售经营分析平台 - 产品文档 | 某的自留地</title>
+  <link rel="stylesheet" href="../style.css?v=3">
+  <link rel="stylesheet" href="docs.css?v=1">
+</head>
+<body>
+  <!-- 顶部导航栏 -->
+  <header class="top-bar">
+    <div class="shell-prompt">
+      <span class="prompt-symbol">&gt; $</span>
+      <span class="command">cd /home/BD7OVY/docs</span>
+      <span class="cursor"></span>
+    </div>
+    <nav class="nav-menu">
+      <a href="../index.html">个人主页</a>
+      <div class="nav-dropdown">
+        <span class="nav-label">产品文档</span>
+        <div class="nav-submenu">
+          <a href="car-rental-analysis.html">短租平台经营分析工具</a>
+          <a href="sales-analysis-platform.html">销售经营分析平台</a>
+          <a href="srvf-activities.html">公益救援活动</a>
+        </div>
+      </div>
+      <div class="nav-dropdown">
+        <span class="nav-label">数据分析工具集</span>
+        <div class="nav-submenu">
+          <a href="https://bd7ovy.github.io/car-rental-analysis/">短租平台经营分析工具</a>
+          <a href="https://bd7ovy.github.io/sales-analysis-platform/">销售经营分析平台</a>
+          <a href="https://bd7ovy.github.io/srvf-activities/">公益救援活动汇总</a>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <!-- 文档正文 -->
+  <main class="doc-main docs-section">
+    <div class="docs-eyebrow">&gt; $ cat ./docs/sales-analysis-platform.md</div>
+    <div class="docs-head">
+      <h2>销售经营分析平台</h2>
+      <a href="../index.html">← 返回首页</a>
+    </div>
+    <p class="docs-sub">订单分析 · 周/月环比 · 城市平台明细 · 统一按「功能概述 / 适用对象 / 核心能力 / 主要使用场景 / 操作流程 / 结果解读 / 注意事项」编排。</p>
+    <div class="docs-glossary">
+      <b>术语约定</b>：GMV = 订单应收金额；客单价 = GMV ÷ 实际取车订单数；实际取车订单 = 已排除「已取消」状态的订单；环比 =（本期 − 上期）÷ 上期 × 100%；报名名单 = 论坛原帖公开的「已通过 / 待审」昵称。三款经营分析工具均为纯前端应用，订单数据仅在访问者浏览器本地解析与计算，不上传服务器。
+    </div>
+
+    <nav class="docs-index" aria-label="文档目录">
+      <a href="car-rental-analysis.html"><span class="di-num">01</span><span class="di-name">短租平台经营分析工具</span><span class="di-desc">多平台订单导入 · 经营看板 · 城市 3D 地图</span><span class="di-arrow">→</span></a>
+      <a href="sales-analysis-platform.html" class="active"><span class="di-num">02</span><span class="di-name">销售经营分析平台</span><span class="di-desc">订单分析 · 周/月环比 · 城市平台明细</span><span class="di-arrow">→</span></a>
+      <a href="srvf-activities.html"><span class="di-num">03</span><span class="di-name">公益救援活动</span><span class="di-desc">SRVF 论坛活动聚合 · 我的报名 · 原帖跳转</span><span class="di-arrow">→</span></a>
+    </nav>
+
+<article class="doc-card" id="doc-sales">
+      <div class="doc-head">
+        <h3><span class="doc-num">02</span>销售经营分析平台</h3>
+        <a class="doc-link" href="https://bd7ovy.github.io/sales-analysis-platform/" target="_blank" rel="noopener">打开工具 ↗</a>
+      </div>
+      <div class="doc-entry">访问地址：<a href="https://bd7ovy.github.io/sales-analysis-platform/" target="_blank" rel="noopener">https://bd7ovy.github.io/sales-analysis-platform/</a></div>
+      <div class="doc-grid">
+        <div class="doc-item">
+          <h4>功能概述</h4>
+          <p>与短租工具同源的纯前端销售经营分析平台，按「订单分析 → 周数据环比 → 月数据环比 → 城市平台订单明细 → 城市分布地图」五段式组织复盘，聚焦 GMV 走势、周期增速、节假日效应与城市 / 平台贡献拆解。所有数据在本地浏览器处理。</p>
+        </div>
+        <div class="doc-item">
+          <h4>适用对象</h4>
+          <p>销售运营、区域 / 城市负责人、经营分析与月度复盘汇报人员；适合需要按自然周、自然月追踪销售增速的场景。</p>
+        </div>
+        <div class="doc-item">
+          <h4>核心能力</h4>
+          <ul>
+            <li>多平台原始 .xlsx（哈啰 / 滴滴 / 悟空 / 携程）及归一化 .xlsx / .json 导入</li>
+            <li>自动识别平台与表头，兼容多 sheet、标题行偏移与列名变体</li>
+            <li>月份筛选、订单状态分布、节假日 vs 非节假日对比</li>
+            <li>自然周 GMV 环比、本月 vs 上月订单数与 GMV 对比</li>
+            <li>城市 / 平台 GMV 排名、城市 × 平台交叉明细与平面城市地图</li>
+          </ul>
+        </div>
+        <div class="doc-item">
+          <h4>主要使用场景</h4>
+          <ul>
+            <li>月度销售复盘与周会经营汇报</li>
+            <li>按自然周追踪 GMV 增速与拐点</li>
+            <li>分析节假日效应及订单状态结构</li>
+            <li>按城市、平台拆解 GMV 贡献，定位增长或下滑来源</li>
+          </ul>
+        </div>
+        <div class="doc-item wide">
+          <h4>操作流程</h4>
+          <ol>
+            <li>打开平台；在「Step 1 导入数据」拖入或选择多个文件 / 文件夹，或点「使用示例数据」。</li>
+            <li>查看导入反馈（成功单数及「跳过 / 错误」文件列表）；若提示「未导入任何数据」，先核对文件格式与表头。</li>
+            <li>在「订单分析」选择筛选月份，查看 GMV 日趋势、订单状态分布、节假日对比与「数据洞察」。</li>
+            <li>依次浏览「周数据环比 / 月数据环比 / 城市平台订单明细 / 城市分布地图」。</li>
+            <li>城市地图支持滚轮缩放、拖拽平移、双击复位，悬停柱体查看城市应收明细。</li>
+          </ol>
+        </div>
+        <div class="doc-item wide">
+          <h4>结果解读</h4>
+          <ul>
+            <li>统计口径为有效订单，即「订单状态统一」不为「已取消」的订单，并按实际取车时间归属月份。</li>
+            <li>GMV = 有效订单「订单金额」之和；客单价 = GMV ÷ 有效订单数；环比 =（本期 − 上期）÷ 上期 × 100%，上期为 0 显示「新增」。</li>
+            <li>周环比按自然周（周一至周日）与上一周对比；月环比与上一自然月对比，柱顶或表格中的 ▲ / ▼ 表示增减方向与幅度。</li>
+            <li>城市地图柱高 = 订单数，颜色按应收 GMV 由浅到深（灰 → 青 → 绿 → 橙），柱顶标注「城市 · 订单数 · 应收」；未识别城市自动回退到所属省份中心。</li>
+          </ul>
+        </div>
+        <div class="doc-item wide">
+          <h4>注意事项</h4>
+          <ul>
+            <li>纯前端本地处理，不上传数据；刷新或换浏览器后需重新导入。</li>
+            <li>导入结果依赖平台专属列与表头规则，异常文件会在导入区给出「跳过 / 错误」原因。</li>
+            <li>订单按实际取车时间归月、按自然周切分，与按支付时间或自定义财务周期统计可能存在差异。</li>
+            <li>地图基于城市名自动定位，未识别城市回退至省份中心，仅作分布示意；节假日口径内置 2026 年配置，跨年使用需更新配置。</li>
+          </ul>
+        </div>
+      </div>
+    </article>
+  </main>
+
+  <!-- 底部备案 -->
+  <footer class="site-footer">
+    <p> BD7OVY all rights reserved. @2026</p>
+  </footer>
+</body>
+</html>

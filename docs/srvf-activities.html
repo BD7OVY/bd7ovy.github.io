@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>公益救援活动 - 产品文档 | 某的自留地</title>
+  <link rel="stylesheet" href="../style.css?v=3">
+  <link rel="stylesheet" href="docs.css?v=1">
+</head>
+<body>
+  <!-- 顶部导航栏 -->
+  <header class="top-bar">
+    <div class="shell-prompt">
+      <span class="prompt-symbol">&gt; $</span>
+      <span class="command">cd /home/BD7OVY/docs</span>
+      <span class="cursor"></span>
+    </div>
+    <nav class="nav-menu">
+      <a href="../index.html">个人主页</a>
+      <div class="nav-dropdown">
+        <span class="nav-label">产品文档</span>
+        <div class="nav-submenu">
+          <a href="car-rental-analysis.html">短租平台经营分析工具</a>
+          <a href="sales-analysis-platform.html">销售经营分析平台</a>
+          <a href="srvf-activities.html">公益救援活动</a>
+        </div>
+      </div>
+      <div class="nav-dropdown">
+        <span class="nav-label">数据分析工具集</span>
+        <div class="nav-submenu">
+          <a href="https://bd7ovy.github.io/car-rental-analysis/">短租平台经营分析工具</a>
+          <a href="https://bd7ovy.github.io/sales-analysis-platform/">销售经营分析平台</a>
+          <a href="https://bd7ovy.github.io/srvf-activities/">公益救援活动汇总</a>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <!-- 文档正文 -->
+  <main class="doc-main docs-section">
+    <div class="docs-eyebrow">&gt; $ cat ./docs/srvf-activities.md</div>
+    <div class="docs-head">
+      <h2>公益救援活动</h2>
+      <a href="../index.html">← 返回首页</a>
+    </div>
+    <p class="docs-sub">SRVF 论坛活动聚合 · 我的报名 · 原帖跳转 · 统一按「功能概述 / 适用对象 / 核心能力 / 主要使用场景 / 操作流程 / 结果解读 / 注意事项」编排。</p>
+    <div class="docs-glossary">
+      <b>术语约定</b>：GMV = 订单应收金额；客单价 = GMV ÷ 实际取车订单数；实际取车订单 = 已排除「已取消」状态的订单；环比 =（本期 − 上期）÷ 上期 × 100%；报名名单 = 论坛原帖公开的「已通过 / 待审」昵称。三款经营分析工具均为纯前端应用，订单数据仅在访问者浏览器本地解析与计算，不上传服务器。
+    </div>
+
+    <nav class="docs-index" aria-label="文档目录">
+      <a href="car-rental-analysis.html"><span class="di-num">01</span><span class="di-name">短租平台经营分析工具</span><span class="di-desc">多平台订单导入 · 经营看板 · 城市 3D 地图</span><span class="di-arrow">→</span></a>
+      <a href="sales-analysis-platform.html"><span class="di-num">02</span><span class="di-name">销售经营分析平台</span><span class="di-desc">订单分析 · 周/月环比 · 城市平台明细</span><span class="di-arrow">→</span></a>
+      <a href="srvf-activities.html" class="active"><span class="di-num">03</span><span class="di-name">公益救援活动</span><span class="di-desc">SRVF 论坛活动聚合 · 我的报名 · 原帖跳转</span><span class="di-arrow">→</span></a>
+    </nav>
+
+<article class="doc-card" id="doc-srvf">
+      <div class="doc-head">
+        <h3><span class="doc-num">03</span>公益救援活动</h3>
+        <a class="doc-link" href="https://bd7ovy.github.io/srvf-activities/" target="_blank" rel="noopener">打开工具 ↗</a>
+      </div>
+      <div class="doc-entry">访问地址：<a href="https://bd7ovy.github.io/srvf-activities/" target="_blank" rel="noopener">https://bd7ovy.github.io/srvf-activities/</a></div>
+      <div class="doc-grid">
+        <div class="doc-item">
+          <h4>功能概述</h4>
+          <p>SRVF（深圳公益救援志愿者联合会）论坛活动版块的自动聚合页面。通过 GitHub Actions 每小时增量抓取活动帖并生成静态页面，集中展示活动时间、地点、报名截止、报名人数与公开报名名单。仅展示活动内容，不提供报名接口。</p>
+        </div>
+        <div class="doc-item">
+          <h4>适用对象</h4>
+          <p>SRVF 队员与志愿者、需要集中查看论坛活动安排和自身报名审核状态的成员。</p>
+        </div>
+        <div class="doc-item">
+          <h4>核心能力</h4>
+          <ul>
+            <li>论坛活动版块（fid=45）定时增量抓取，约每小时自动刷新</li>
+            <li>状态筛选（待办 / 未开始 / 进行中 / 已结束 / 全部）与关键词搜索</li>
+            <li>活动时间「从晚到近 / 从近到晚」、发帖日期「由晚及近 / 由近及晚」共四个排序按钮</li>
+            <li>「我的报名」本地昵称筛选，标注「✓ 我已通过 / ⏳ 我待审」</li>
+            <li>活动详情弹窗、报名名单、复制链接与回顶 / 到底快捷导航</li>
+          </ul>
+        </div>
+        <div class="doc-item">
+          <h4>主要使用场景</h4>
+          <ul>
+            <li>快速浏览待办与进行中的活动安排</li>
+            <li>按活动时间或发帖日期排序追踪新帖</li>
+            <li>用论坛昵称筛选自己报名的活动及审核状态</li>
+            <li>复制活动标题与链接转发到队伍群，或跳转原帖查看要求并报名</li>
+          </ul>
+        </div>
+        <div class="doc-item wide">
+          <h4>操作流程</h4>
+          <ol>
+            <li>打开页面，默认展示「待办」活动（未开始 + 进行中），按活动时间从近到晚排列。</li>
+            <li>用状态筛选切换范围；用四个方向按钮切换活动时间或发帖日期排序。</li>
+            <li>点 🔍 展开搜索框，按标题 / 发帖人 / 地点关键词过滤。</li>
+            <li>首次使用「👤 我的报名」时填写论坛昵称并点「确定」，昵称仅保存在本机浏览器；点 ✎ 可修改或清除昵称，再点「👤 我的报名」可开关筛选。</li>
+            <li>点击活动卡片查看详情与报名名单，点「前往原帖 ↗」查看活动要求并报名；点卡片右上角 🔗 复制帖子链接。</li>
+          </ol>
+        </div>
+        <div class="doc-item wide">
+          <h4>结果解读</h4>
+          <ul>
+            <li>活动状态按活动开始 / 结束时间与当前时间自动计算：未开始 = 未到开始时间；进行中 = 已开始且未结束（无结束时间时按开始后 2 小时估算）；已结束 = 已过结束时间；待办 = 未开始 + 进行中。</li>
+            <li>卡片左侧日期徽章为活动开始日期，正文显示活动时间、发帖时间与发帖人；底部显示报名截止、报名人数与地点。</li>
+            <li>「✓ 我已通过 / ⏳ 我待审」按论坛昵称与公开报名名单精确匹配（忽略大小写与首尾空格）；开启「我的报名」时自动切到「全部」状态，避免漏掉已结束活动。</li>
+          </ul>
+        </div>
+        <div class="doc-item wide">
+          <h4>注意事项</h4>
+          <ul>
+            <li>本页面为志愿者个人制作的聚合工具，<b>非官方页面</b>，仅展示活动内容、不提供报名接口，具体活动要求和报名以 SRVF 官网帖子为准。</li>
+            <li>数据约每小时自动刷新，临时改动或名额变化请以论坛原帖为准。</li>
+            <li>报名名单来自论坛公开字段，部分帖子仅展示前若干名或隐藏名单，可能匹配不到；「我的报名」昵称仅存本机浏览器 localStorage，不上传服务器，不涉及账号密码。</li>
+          </ul>
+        </div>
+      </div>
+    </article>
+  </main>
+
+  <!-- 底部备案 -->
+  <footer class="site-footer">
+    <p> BD7OVY all rights reserved. @2026</p>
+  </footer>
+</body>
+</html>
