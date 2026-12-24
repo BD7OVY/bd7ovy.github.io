@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "srvf-api",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-22",
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  }
+  // 自定义域建议在 Cloudflare Dashboard 绑定：srvf-api.bd7ovy.qzz.io
+  // 若用 wrangler 管理，可加入：
+  // "routes": [{ "pattern": "srvf-api.bd7ovy.qzz.io", "custom_domain": true }]
+}

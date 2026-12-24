@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>某的自留地 | 个人主页</title>
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <!-- 顶部导航栏 -->
@@ -24,7 +24,13 @@
           <a href="docs/srvf-activities.html">公益救援活动</a>
         </div>
       </div>
-      <a href="#blog">博客</a>
+      <div class="nav-dropdown">
+        <span class="nav-label">博客</span>
+        <div class="nav-submenu">
+          <a href="blog/index.html">博客首页</a>
+          <a href="blog/cloudflare-worker-srvf-realtime.html">Cloudflare Worker 实时刷新实战</a>
+        </div>
+      </div>
       <a href="#notice">最新公告</a>
       <div class="nav-dropdown">
         <span class="nav-label">数据分析工具集</span>
@@ -66,6 +72,10 @@
         </svg>
       </a>
     </div>
+    <section class="blog-entry" id="blog">
+      <span>&gt; $ ls ./blog</span>
+      <a href="blog/cloudflare-worker-srvf-realtime.html">从空响应到秒开：用 Cloudflare Worker 给纯 HTTP 论坛做实时刷新代理 →</a>
+    </section>
   </main>
 
   <!-- 底部备案 -->

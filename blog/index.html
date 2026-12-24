@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>博客 | 某的自留地</title>
+  <link rel="stylesheet" href="../style.css?v=4">
+  <link rel="stylesheet" href="blog.css?v=1">
+</head>
+<body>
+  <!-- 顶部导航栏 -->
+  <header class="top-bar">
+    <div class="shell-prompt">
+      <span class="prompt-symbol">&gt; $</span>
+      <span class="command">cd /home/BD7OVY/blog</span>
+      <span class="cursor"></span>
+    </div>
+    <nav class="nav-menu">
+      <a href="../index.html">个人主页</a>
+      <div class="nav-dropdown">
+        <span class="nav-label">产品文档</span>
+        <div class="nav-submenu">
+          <a href="../docs/car-rental-analysis.html">短租平台经营分析工具</a>
+          <a href="../docs/sales-analysis-platform.html">销售经营分析平台</a>
+          <a href="../docs/srvf-activities.html">公益救援活动</a>
+        </div>
+      </div>
+      <div class="nav-dropdown">
+        <span class="nav-label">博客</span>
+        <div class="nav-submenu">
+          <a href="index.html">博客首页</a>
+          <a href="cloudflare-worker-srvf-realtime.html">Cloudflare Worker 实时刷新实战</a>
+        </div>
+      </div>
+      <div class="nav-dropdown">
+        <span class="nav-label">数据分析工具集</span>
+        <div class="nav-submenu">
+          <a href="https://bd7ovy.github.io/car-rental-analysis/">短租平台经营分析工具</a>
+          <a href="https://bd7ovy.github.io/sales-analysis-platform/">销售经营分析平台</a>
+          <a href="https://bd7ovy.github.io/srvf-activities/">公益救援活动汇总</a>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <!-- 博客列表 -->
+  <main class="blog-section" id="blog">
+    <div class="blog-eyebrow">&gt; $ ls -la ./blog</div>
+    <div class="blog-head">
+      <h2>博客</h2>
+      <a href="../index.html">← 返回首页</a>
+    </div>
+    <div class="blog-meta">
+      <span>技术实践 · 部署记录 · 踩坑笔记</span>
+    </div>
+
+    <div class="post-list">
+      <a class="post-item" href="cloudflare-worker-srvf-realtime.html">
+        <span class="pi-code">01</span>
+        <span class="pi-date">2026-12-24 · Cloudflare Workers / CORS / GBK / Cron</span>
+        <span class="pi-title">从空响应到秒开：用 Cloudflare Worker 给纯 HTTP 论坛做实时刷新代理</span>
+        <span class="pi-desc">记录把滞后 12 小时的静态活动数据，改造成「打开即最新、点刷新强制实时」的完整过程：定位刷新失效的三个根因，拆解 workers.dev 不可达与 200 空响应两个坑，给出白名单转码代理、5 分钟 Cron 预热与四层降级链路的落地方案。</span>
+        <span class="pi-more">阅读全文 →</span>
+      </a>
+    </div>
+  </main>
+
+  <!-- 底部备案 -->
+  <footer class="site-footer">
+    <p> BD7OVY all rights reserved. @2026</p>
+  </footer>
+</body>
+</html>

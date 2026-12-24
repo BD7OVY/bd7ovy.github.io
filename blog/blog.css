@@ -1,0 +1,203 @@
+/* 博客独立页样式（沿用主站黑白极简 + 终端提示符风格） */
+
+.blog-section {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 72px 24px 88px;
+  border-top: 1px solid #f0f0f0;
+}
+
+.blog-eyebrow {
+  font-family: "JetBrains Mono", "Consolas", "Monaco", monospace;
+  font-size: 13px;
+  color: #888;
+  margin-bottom: 10px;
+}
+
+.blog-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.blog-head h2 {
+  font-size: 32px;
+  font-weight: 500;
+  letter-spacing: 2px;
+  color: #1a1a1a;
+  line-height: 1.4;
+}
+
+.blog-head a {
+  font-size: 13px;
+  color: #666;
+  text-decoration: none;
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 2px;
+  white-space: nowrap;
+}
+
+.blog-head a:hover { color: #000; border-color: #ff5577; }
+
+.blog-meta {
+  font-family: "JetBrains Mono", "Consolas", "Monaco", monospace;
+  font-size: 12px;
+  color: #999;
+  margin: 16px 0 36px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.blog-meta span { margin-right: 18px; }
+.blog-meta .tag { color: #ff5577; }
+
+.blog-body { font-size: 15px; line-height: 1.9; color: #222; }
+
+.blog-body h3 {
+  font-size: 20px;
+  font-weight: 600;
+  color: #1a1a1a;
+  margin: 42px 0 14px;
+  padding-left: 12px;
+  border-left: 3px solid #ff5577;
+  letter-spacing: .5px;
+}
+
+.blog-body h4 {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1a1a1a;
+  margin: 26px 0 10px;
+}
+
+.blog-body p { margin: 14px 0; }
+.blog-body strong { color: #000; font-weight: 600; }
+
+.blog-body a {
+  color: #174689;
+  text-decoration: none;
+  border-bottom: 1px solid #c5daf2;
+}
+
+.blog-body a:hover { border-color: #ff5577; color: #000; }
+
+.blog-body ul, .blog-body ol { margin: 14px 0 14px 24px; }
+.blog-body li { margin: 8px 0; }
+
+.blog-body code {
+  font-family: "JetBrains Mono", "Consolas", "Monaco", monospace;
+  font-size: 13px;
+  background: #f5f5f5;
+  color: #c2185b;
+  padding: 2px 5px;
+  border-radius: 3px;
+}
+
+.blog-body pre {
+  margin: 18px 0;
+  padding: 18px 20px;
+  background: #fafafa;
+  border: 1px solid #eee;
+  border-left: 3px solid #333;
+  border-radius: 4px;
+  overflow-x: auto;
+  line-height: 1.6;
+}
+
+.blog-body pre code {
+  background: none;
+  color: #1a1a1a;
+  padding: 0;
+  font-size: 12.5px;
+  white-space: pre;
+}
+
+.blog-body blockquote {
+  margin: 18px 0;
+  padding: 12px 18px;
+  background: #fafafa;
+  border-left: 3px solid #ff5577;
+  color: #555;
+  font-size: 14px;
+}
+
+.blog-body blockquote p { margin: 4px 0; }
+
+.blog-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 18px 0;
+  font-size: 13.5px;
+}
+
+.blog-body th, .blog-body td {
+  border: 1px solid #eaeaea;
+  padding: 9px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.blog-body th { background: #fafafa; font-weight: 600; color: #1a1a1a; }
+
+.blog-foot {
+  margin-top: 56px;
+  padding-top: 20px;
+  border-top: 1px solid #f0f0f0;
+  font-size: 13px;
+  color: #888;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.blog-foot a { color: #666; text-decoration: none; border-bottom: 1px solid #ddd; }
+.blog-foot a:hover { color: #000; border-color: #ff5577; }
+
+/* 博客列表 */
+.post-list { margin-top: 30px; display: flex; flex-direction: column; gap: 16px; }
+
+.post-item {
+  display: block;
+  padding: 22px 24px;
+  border: 1px solid #eee;
+  border-radius: 4px;
+  text-decoration: none;
+  color: inherit;
+  transition: border-color .2s, transform .15s;
+}
+
+.post-item:hover { border-color: #ff5577; transform: translateY(-2px); }
+
+.post-item .pi-date {
+  font-family: "JetBrains Mono", "Consolas", "Monaco", monospace;
+  font-size: 12px;
+  color: #999;
+}
+
+.post-item .pi-title {
+  display: block;
+  font-size: 19px;
+  font-weight: 500;
+  color: #1a1a1a;
+  margin: 8px 0;
+  line-height: 1.5;
+}
+
+.post-item .pi-desc { font-size: 13.5px; color: #666; line-height: 1.7; }
+.post-item .pi-more { font-size: 12px; color: #ff5577; margin-top: 10px; display: inline-block; }
+.post-item .pi-code {
+  float: right;
+  font-family: "JetBrains Mono", "Consolas", "Monaco", monospace;
+  font-size: 12px;
+  color: #bbb;
+}
+
+/* 响应式适配 */
+@media (max-width: 768px) {
+  .blog-section { padding: 48px 20px 64px; }
+  .blog-head h2 { font-size: 24px; }
+  .blog-body table { display: block; overflow-x: auto; }
+}
