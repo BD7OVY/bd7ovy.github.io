@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>从空响应到秒开：用 Cloudflare Worker 给纯 HTTP 论坛做实时刷新代理 - 博客 | 某的自留地</title>
+  <title>SRVF 活动聚合：从论坛抓取到 WxPusher App 推送 · 开发文档 - 博客 | 某的自留地</title>
   <link rel="stylesheet" href="../style.css?v=4">
   <link rel="stylesheet" href="blog.css?v=1">
 </head>
@@ -29,7 +29,7 @@
         <span class="nav-label">博客</span>
         <div class="nav-submenu">
           <a href="index.html">博客首页</a>
-          <a href="cloudflare-worker-srvf-realtime.html">Cloudflare Worker 实时刷新实战</a>
+          <a href="cloudflare-worker-srvf-realtime.html">SRVF 抓取与 WxPusher App 推送开发文档</a>
         </div>
       </div>
       <div class="nav-dropdown">
@@ -45,144 +45,55 @@
 
   <!-- 正文 -->
   <main class="blog-section">
-    <div class="blog-eyebrow">&gt; $ cat ./blog/2026-12-24-cloudflare-worker-srvf-realtime.md</div>
+    <div class="blog-eyebrow">&gt; $ cat ./docs/2026-12-25-srvf-realtime-and-push.md</div>
     <div class="blog-head">
-      <h2>从空响应到秒开：用 Cloudflare Worker 给纯 HTTP 论坛做实时刷新代理</h2>
+      <h2>SRVF 活动聚合：从论坛抓取到 WxPusher App 推送 · 开发文档</h2>
       <a href="index.html">← 博客首页</a>
     </div>
     <div class="blog-meta">
-      <span>2026-12-24</span>
+      <span>2026-12-25</span>
       <span class="tag">#Cloudflare Workers</span>
+      <span class="tag">#KV</span>
+      <span class="tag">#Cron</span>
+      <span class="tag">#WxPusher App</span>
       <span class="tag">#CORS</span>
       <span class="tag">#GBK</span>
-      <span class="tag">#Cron 预热</span>
     </div>
 
     <article class="blog-body">
-      <p>公益救援活动汇总页 <a href="https://bd7ovy.github.io/srvf-activities/">bd7ovy.github.io/srvf-activities/</a> 有一个看起来很小、实际很麻烦的需求：<strong>打开页面或点「刷新」时，必须拿到 SRVF 官网的最新活动，而不是一份滞后的静态数据</strong>。这篇文章记录从定位失效原因、试错公共代理，到最终用 Cloudflare Worker 免费版落地「秒开 + 实时刷新」的完整过程。</p>
-
-      <blockquote>
-        <p>结论先行：Cloudflare Worker 免费版完全可以胜任，但成败取决于两个细节——<strong>补齐浏览器请求头</strong>，以及<strong>把 *.workers.dev 换成自有域名</strong>。两者都验证通过后，边缘节点 1–3 秒即可拿到完整 GBK 页面。</p>
-      </blockquote>
-
-      <h3>一、先搞清楚「刷新」为什么没刷新</h3>
-      <p>页面顶部显示「数据更新至 12-23 21:28」，点刷新按钮却纹丝不动。排查出三个叠加的原因：</p>
-      <ol>
-        <li><strong>刷新按钮只拉静态 JSON。</strong>原实现是 <code>fetch('data/activities.json?t=' + Date.now())</code>，加时间戳只绕过了浏览器缓存，拿到的仍是 GitHub Pages 上那份由定时任务生成的文件，根本没有访问官网。</li>
-        <li><strong>后台定时任务高峰期跳过。</strong>GitHub Actions 的 <code>schedule</code> 在高峰期延迟甚至不触发，最后一次运行停在 12-23 21:24 UTC，此后约 12 小时没有新快照。</li>
-        <li><strong>抓取脚本时区算错。</strong>脚本在 UTC 容器里用 <code>datetime.now()</code>，却硬编码 <code>+08:00</code> 后缀，导致页面显示时间比真实北京时间少 8 小时。</li>
-      </ol>
-      <p>前三步先修好基础：修正脚本时区、把 Actions 调度加密到每 20 分钟、新增浏览器端实时抓取器 <code>scripts/live.js</code>。但真正的硬骨头在下一层——<strong>浏览器凭什么能抓到官网</strong>。</p>
-
-      <h3>二、真正的障碍：纯 HTTP + GBK + 无 CORS</h3>
-      <p>目标源站 <code>http://www.srvf.cn</code> 有三个对前端极不友好的特性：</p>
-      <ul>
-        <li>只有 HTTP，<code>https://www.srvf.cn</code> 返回 522；</li>
-        <li>页面编码是 GBK，不是 UTF-8；</li>
-        <li>响应没有 <code>Access-Control-Allow-Origin</code>，浏览器直接 <code>fetch</code> 会被 CORS 拦截。</li>
-      </ul>
-      <p>所以必须有一层服务端代理。先后试过三条路：</p>
-      <table>
-        <thead>
-          <tr><th>方案</th><th>实测结果</th><th>取舍</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>公共 CORS 代理（allorigins / codetabs / corsproxy）</td><td>allorigins 间歇性 500 / 522 / 408，其余多需密钥</td><td>只能兜底，不能当主力</td></tr>
-          <tr><td>自建轻量 Python 代理（JSONP）</td><td>可用，但反代会剥离 CORS 头，且分享链接带访问码</td><td>可作备用，体验不够干净</td></tr>
-          <tr><td><strong>Cloudflare Worker 免费版</strong></td><td>补齐请求头后稳定拿到 77630 字节完整页面</td><td><strong>最终方案</strong></td></tr>
-        </tbody>
-      </table>
-
-      <h3>三、三个踩坑点，一个一个拆</h3>
-
-      <h4>坑 1：<code>{"error":"missing url"}</code> 不是部署失败</h4>
-      <p>Worker 部署后直接访问根路径，返回 <code>missing url</code> 恰恰说明代码已生效——根路径要求带 <code>?url=</code> 参数，连通性探针在 <code>/probe</code>。顺手加了一个便利逻辑：<strong>访问 <code>/probe</code>，或直接打开首页且不带 <code>url</code> 参数，都会自动跑探针</strong>，省去记路径。</p>
-
-      <h4>坑 2：<code>*.workers.dev</code> 在部分网络下打不开</h4>
-      <p>Worker 本身正常执行，但 <code>*.workers.dev</code> 在大陆网络下经常超时或被阻断。解决办法是绑定自有子域 <code>srvf-api.bd7ovy.qzz.io</code>：该域名 DNS 本来就在 Cloudflare 托管，加一条自定义域会自动签发证书，与 <code>bd7ovy.github.io</code> 各自独立、互不冲突。</p>
-
-      <h4>坑 3：<code>status: 200</code> 但 <code>bytes: 0</code></h4>
-      <p>这是最关键的一处。最初探针只带 <code>User-Agent: Mozilla/5.0</code>，边缘节点连上了源站却拿到空响应体。改用多组请求头对比诊断后，差异一目了然：</p>
-      <table>
-        <thead>
-          <tr><th>试探组</th><th>结果</th><th>说明</th></tr>
-        </thead>
-        <tbody>
-          <tr><td><code>browser-headers</code></td><td>200 / 77630 bytes / <code>hasThread: true</code></td><td>完整浏览器请求头 + <code>redirect: 'follow'</code>，成功</td></tr>
-          <tr><td><code>manual-redirect</code></td><td>200 / 5077 bytes / <code>hasThread: false</code></td><td>只拿到跳转中间页</td></tr>
-          <tr><td><code>https</code></td><td>522</td><td>源站不支持 HTTPS，必须走 <code>http://</code></td></tr>
-        </tbody>
-      </table>
-      <p>起作用的是这一组请求头，尤其是 <code>Accept-Encoding: identity</code> 与 <code>Referer</code>：</p>
-      <pre><code>const HEADERS = {
-  'User-Agent': UA,
-  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-  'Accept-Language': 'zh-CN,zh;q=0.9',
-  'Accept-Encoding': 'identity',
-  'Referer': ORIGIN + '/',
-  'Cache-Control': 'no-cache',
-};
-// 2026-12-22 起 compatibility date 默认 redirect = error，必须显式指定
-const upstream = await fetch(t.toString(), { redirect: 'follow', headers: HEADERS });</code></pre>
-      <p>另外 <code>TextDecoder('gbk')</code> 在 Workers 运行时原生可用，解码后以 UTF-8 文本返回，并带 <code>X-Decoded: utf-8</code> 供前端识别，避免二次按 GBK 解码出乱码。</p>
-
-      <h3>四、架构设计：Worker 只做转码，解析留在前端</h3>
-      <p>刻意没有把 <code>scripts/live.js</code> 里那套 Discuz 解析逻辑搬到 Worker：</p>
-      <ul>
-        <li><strong>CPU 几乎为零。</strong>免费版每请求只有 10 ms CPU，Worker 只做一次 GBK 解码，通常不到 1 ms；解析放在浏览器端，完全不占配额。</li>
-        <li><strong>改版易维护。</strong>论坛页面结构若调整，只改前端 <code>live.js</code>，不用重新部署 Worker。</li>
-        <li><strong>白名单防滥用。</strong>只放行 <code>forumdisplay&amp;fid=45</code> 与数字 <code>tid</code> 的 <code>viewthread</code>，不被当成开放代理消耗每日 100,000 次配额。</li>
-      </ul>
-      <p>缓存策略上把 TTL 与 Cron 周期对齐为 <strong>5 分钟</strong>：Cron 每 5 分钟预热「列表 + 最新 3 帖详情」，打开页面直接命中缓存秒开；点「↻ 刷新」则带 <code>fresh=1</code> 绕过缓存直抓官网，并把「数据更新至」设为响应头 <code>X-Fetched-At</code> 里的<strong>真实抓取时间</strong>，而不是打开页面的时刻。</p>
-
-      <h3>五、部署步骤</h3>
-      <ol>
-        <li><strong>创建 Worker。</strong>Cloudflare Dashboard → Workers &amp; Pages → 创建 Worker，命名 <code>srvf-api</code>，将 <a href="https://github.com/BD7OVY/bd7ovy.github.io/blob/main/cloudflare-worker/srvf-api/worker.js">worker.js</a> 全文粘贴进「编辑代码」并保存部署。也可用 <code>wrangler deploy</code>，仓库已附 <a href="https://github.com/BD7OVY/bd7ovy.github.io/blob/main/cloudflare-worker/srvf-api/wrangler.jsonc">wrangler.jsonc</a>。</li>
-        <li><strong>先跑连通性探针。</strong>访问 <code>https://srvf-api.bd7ovy.qzz.io/probe</code>，确认 <code>hasThread: true</code>。</li>
-        <li><strong>绑定自有域名。</strong>Worker → 设置 → 域和路由 → 添加自定义域 <code>srvf-api.bd7ovy.qzz.io</code>，等证书签发后复测探针。</li>
-        <li><strong>加 Cron 预热。</strong>Triggers → Cron Triggers → 添加 <code>*/5 * * * *</code>。免费版每账号 5 个 Cron Trigger，本次占 1 个；每次执行 8 次子请求（列表 + 3 详情各 1 fetch + 1 cache put），远低于 50 次上限。</li>
-        <li><strong>前端接入。</strong>把 <code>live.js</code> 的首选代理指向 Worker，并识别 <code>X-Decoded</code> 与 <code>X-Fetched-At</code>：</li>
-      </ol>
-      <pre><code>var CF_WORKER = 'https://srvf-api.bd7ovy.qzz.io/?url=';
-var PROXIES = [
-  function (u) { return CF_WORKER + encodeURIComponent(u); },
-  function (u) { return 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u); },
-  // ... 其余公共代理与 JSONP 备用
-];
-// 点击刷新时追加 fresh=1，绕过 5 分钟边缘缓存
-var target = (proxyIdx === 0 &amp;&amp; !force) ? url : url + (url.indexOf('?') &gt;= 0 ? '&amp;' : '?') + 'fresh=1';
-// 解码时优先看 Worker 响应头
-var enc = (resp &amp;&amp; resp.headers &amp;&amp; resp.headers.get('X-Decoded') === 'utf-8') ? 'utf-8' : 'gbk';</code></pre>
-      <p>降级链路保留四层：<strong>Cloudflare Worker → 公共 CORS 代理 → 原 JSONP 专属代理 → 仓库静态 JSON</strong>，任一层失败自动切下一层，页面不会白屏。</p>
-
-      <h3>六、验收清单</h3>
-      <ul>
-        <li>Cron Triggers 运行历史显示成功，日志出现「预热完成：列表 + 3 条详情」；</li>
-        <li>访问列表接口返回 <code>HTTP 200</code>、<code>Access-Control-Allow-Origin: *</code>、<code>X-Cache: HIT</code>，<code>X-Fetched-At</code> 为最近预热时间；</li>
-        <li>同一 URL 追加 <code>&amp;fresh=1</code> → <code>X-Cache: MISS</code>，<code>X-Fetched-At</code> 变为当前时间；</li>
-        <li>打开活动页首屏秒开，中文标题无乱码；点「↻ 刷新」后列表与「数据更新至」同步为最新北京时间；</li>
-        <li>模拟 Worker 返回 502，页面能正常回退到缓存与静态数据。</li>
-      </ul>
-
-      <h3>七、限额与注意事项</h3>
-      <table>
-        <thead><tr><th>项目</th><th>Workers Free 限额</th><th>对本场景的影响</th></tr></thead>
-        <tbody>
-          <tr><td>请求数</td><td>100,000 次/日（UTC 零点重置）</td><td>个人页面远用不到</td></tr>
-          <tr><td>CPU 时间</td><td>10 ms/请求（网络等待不计）</td><td>仅 GBK 解码，通常 &lt; 1 ms</td></tr>
-          <tr><td>子请求 / 并发出站</td><td>50 次/请求 / 6 个同时连接</td><td>单次仅转发 1 次，充裕</td></tr>
-          <tr><td>Cache API</td><td>50 次/请求，单对象 ≤ 512 MB</td><td>5 分钟短缓存绰绰有余</td></tr>
-          <tr><td>Cron Trigger</td><td>5 个/账号</td><td>本次占 1 个</td></tr>
-        </tbody>
-      </table>
-      <p>免费版无 SLA；源站 WAF 策略或 Discuz 页面结构若变更，请求头或解析规则需同步调整。保留 5 分钟缓存与请求间隔，也是为了避免抓得过频触发官网防护。</p>
-
-      <h3>写在最后</h3>
-      <p>把「刷新」做成真正实时，难点从来不是写几行 <code>fetch</code>，而是把<strong>静态站点的安全边界、源站协议与编码、边缘网络可达性、缓存一致性</strong>这四层逐个打通。Worker 只承担最薄的转码层，业务解析仍留在前端，既守住了免费版 CPU 限额，也让后续维护足够轻。完整代码与配置已开源在 <a href="https://github.com/BD7OVY/bd7ovy.github.io/tree/main/cloudflare-worker/srvf-api">cloudflare-worker/srvf-api</a>。</p>
+<blockquote><p>面向项目维护者（不需要专业后端背景）。目标是把「页面为什么能实时刷新」「WxPusher App 为什么能收到新帖通知」讲清楚，并给出每个文件、每个工具、每个参数的作用。</p></blockquote><hr/><h3 id="h2">0. 一句话总览</h3><p>把 <strong>深圳公益救援志愿者联合会论坛（srvf.cn）活动版块</strong> 的帖子，实时翻译成结构化活动数据展示在 <code>https://bd7ovy.github.io/srvf-activities/</code>，并在出现新帖时，通过 <strong>Cloudflare Worker 每 5 分钟自动推送到 WxPusher App</strong>。</p><p>整条链路分成三条独立的工作：</p><div><table><thead><tr><th>链路</th><th>谁触发</th><th>解决什么问题</th><th>时效</th></tr></thead><tbody><tr><td><strong>A. 页面实时刷新</strong></td><td>用户打开 / 点击刷新按钮</td><td>浏览器直接看到论坛最新活动</td><td>打开即最新，刷新绕过缓存</td></tr><tr><td><strong>B. 新帖 WxPusher App 推送</strong></td><td>Cloudflare Cron 定时器</td><td>不用打开页面也能知道发了新活动</td><td>约 5 分钟内</td></tr><tr><td><strong>C. 静态快照（兜底）</strong></td><td>GitHub Actions</td><td>定时把数据存成 JSON 提交进仓库</td><td>几小时一次，仅作兜底</td></tr></tbody></table></div><hr/><h3 id="h3">1. 为什么这件事不简单：四个客观障碍</h3><p>源论坛是一个运营多年的老站，它同时具备以下四个特点，导致浏览器<strong>不能直接抓</strong>：</p><ol><li><strong>纯 HTTP</strong>：<code>http://www.srvf.cn</code>，没有 HTTPS，也没有被 Cloudflare 反代。</li><li><strong>GBK 编码</strong>：中文页面是 GBK/GB18030，不是网页通用的 UTF-8，直接按 UTF-8 读会乱码。</li><li><strong>没有 CORS 响应头</strong>：浏览器的同源策略会拦住跨域请求，即使能连上也无法读取返回内容。</li><li><strong>慢且抖动</strong>：实测列表页偶尔 30 秒超时、详情页 15～25 秒才返回，还经常 <code>Network connection lost</code>。</li></ol><p>另外还有一个平台级坑：<strong>GitHub Actions 免费版的定时任务（<code>schedule</code>）不可靠</strong>。实测计划每 20 分钟一次，实际执行间隔却经常 4～10 小时，甚至连续跳过十几个计划点。因此「20 分钟内推送」不能靠 Actions 兑现，真正可靠的触发源是 Cloudflare Worker 的 Cron（每 5 分钟准点跑）。</p><hr/><h3 id="h4">2. 一图看懂全链路</h3><pre><code>                        ┌────────────────────────────────────────────────┐
+                        │  源站：http://www.srvf.cn（纯 HTTP / GBK）      │
+                        │  活动列表 forumdisplay&amp;fid=45                  │
+                        │  帖子详情 viewthread&amp;tid=数字                  │
+                        └───────┬────────────────────────────┬───────────┘
+                                │ 链路 A：加浏览器请求头抓取   │ 链路 B：串行抓取
+                                │ GBK → UTF-8，缓存 300s      │ 20s 超时 + 2 轮重试
+                                ▼                            ▼
+┌──────────────────────────────────────────────┐   ┌───────────────────────────────────────────┐
+│  Cloudflare Worker · srvf-api.bd7ovy.qzz.io   │   │ 同一个 Worker 的 Cron（每 5 分钟）          │
+│  · 白名单：只放行活动列表 / 帖子详情           │   │  1. 扫活动列表，提取 normalthread_(tid)   │
+│  · 补 CORS 头 + X-Decoded / X-Fetched-At     │   │  2. 筛出 tid &gt; 19770 且不在 KV 的新帖     │
+│  · Cache API 边缘缓存，Cron 预热             │   │  3. 串行抓详情并解析标题/时间/地点/正文   │
+│  · 前端带 fresh=1 时绕过缓存直抓             │   │  4. POST WxPusher 极简推送 SPT           │
+└───────┬───────────────────────────┬──────────┘   │  5. 成功才把 tid 写入 KV 去重             │
+        │ 首选                       │ 降级兜底      └──────────────────┬────────────────────────┘
+        ▼                           │                                  ▼
+┌────────────────────────────┐       │                     ┌────────────────────────────┐
+│ 浏览器 index.html + live.js │◄──────┤                     │ WxPusher App · 极简推送消息  │
+│ · 解析 HTML → 活动卡片      │       ├─ 公共 CORS 代理      │ 标题 + 时间地点类型 + 链接   │
+│ · 排序 / 我的报名 / 到顶到底 │       ├─ JSONP 专属代理      └────────────────────────────┘
+└────────────────────────────┘       └─ 静态 JSON
+        ▲
+        │ 静态数据兜底（链路 C）
+┌───────┴──────────────────────────────────────────────────────────────┐
+│ GitHub Actions update.yml（约每 20 分钟，高峰会延迟）                  │
+│  scrape.py → data/activities.json → notify.py → data/push_queue.json │
+│  git commit &amp; push → GitHub Pages 更新                               │
+└──────────────────────────────────────────────────────────────────────┘</code></pre><p><strong>关键认知</strong>：页面刷新按钮和 WxPusher App 推送是<strong>两件独立的事</strong>。点刷新只让浏览器经 Worker 去拉论坛；推送是 Worker 背后的 Cron 定时检测并主动发送，两者时间上可能恰好重合，但没有因果关系。</p><hr/><h3 id="h5">3. 链路 A 详解：页面如何做到实时刷新</h3><h4 id="h6">3.1 浏览器为什么需要代理</h4><p>浏览器里的 <code>fetch(&#x27;http://www.srvf.cn/...&#x27;)</code> 会被两道墙挡住：一是混合内容/跨域限制，二是响应没有 <code>Access-Control-Allow-Origin</code>。所以需要一个「中间人」先去抓，再以合规形式交给浏览器。这个中间人就是 Cloudflare Worker。</p><h4 id="h7">3.2 Worker 代理做了什么</h4><p>代码在 <code>bd7ovy.github.io/cloudflare-worker/srvf-api/worker.js</code>，部署域名 <code>https://srvf-api.bd7ovy.qzz.io</code>：</p><ol><li><strong>白名单安全校验</strong>：只接受 <code>url=http://www.srvf.cn/forum.php?mod=forumdisplay&amp;fid=45</code> 和 <code>url=...&amp;mod=viewthread&amp;tid=数字</code>，其余一律 <code>403 forbidden</code>。这样 Worker 不会被当成任意网站的中转代理滥用。</li><li><strong>伪装成正常浏览器</strong>：带上 <code>User-Agent</code>、<code>Accept-Language: zh-CN</code>、<code>Referer: http://www.srvf.cn/</code>、<code>Accept-Encoding: identity</code>、<code>redirect:&#x27;follow&#x27;</code>。实测少了这些头，源站会返回 0 字节或拒绝连接。</li><li><strong>编码转换</strong>：<code>new TextDecoder(&#x27;gbk&#x27;).decode(await upstream.arrayBuffer())</code>，把 GBK 字节流转成 UTF-8 字符串。</li><li><strong>补 CORS 头</strong>：返回 <code>Access-Control-Allow-Origin: *</code>、<code>X-Decoded: utf-8</code>、<code>X-Fetched-At: &lt;北京时间&gt;</code>、<code>X-Cache: HIT/MISS</code>。</li><li><strong>边缘缓存</strong>：用 Cloudflare Cache API 缓存 300 秒（5 分钟），响应头 <code>Cache-Control: public, max-age=300</code>。Cron 每 5 分钟预热列表 + 最新 3 帖详情，所以用户打开页面常常直接命中缓存、秒开。</li><li><strong>强制实时</strong>：前端点击刷新时加 <code>&amp;fresh=1</code>，Worker 跳过缓存直抓源站并覆盖缓存，同时把真实抓取时间通过 <code>X-Fetched-At</code> 传回页面显示。</li></ol><h4 id="h8">3.3 前端的四级降级</h4><p><code>scripts/live.js</code> 里定义了按顺序尝试的代理列表 <code>PROXIES</code>：</p><ol><li><strong>Cloudflare Worker</strong>（首选，<code>srvf-api.bd7ovy.qzz.io</code>）—— 稳定、带 CORS、GBK 已转码。</li><li><strong>公共 CORS 代理</strong>（<code>api.allorigins.win/raw</code>、<code>api.codetabs.com</code>、<code>allorigins/get</code>）—— Worker 不可用时顶上，稳定性看第三方心情。</li><li><strong>WorkBuddy 专属 JSONP 代理</strong>（<code>srvf-live-proxy.app.workbuddy.host</code>，用 <code>&lt;script&gt;</code> 回调绕过 CORS）—— 早期兜底方案，分享链接含 sharecode 不公开。</li><li><strong>仓库静态数据</strong> <code>data/activities.json</code> —— 全部网络路径失败时的最后保底，页面仍可浏览（只是可能滞后）。</li></ol><h4 id="h9">3.4 解析规则（前后端保持一致）</h4><p>论坛是 Discuz! 架构，HTML 结构固定，因此用正则解析：</p><ul><li><strong>识别帖子</strong>：列表页 <code>&lt;tbody id=&quot;normalthread_(\d+)&quot;&gt;</code>，括号内就是 <code>tid</code>（帖子唯一编号）。带 <code>activitysmall</code> 标记的是活动帖。</li><li><strong>活动字段</strong>：详情页 <code>&lt;div class=&quot;act pbm cl&quot;&gt;</code> 之后 6000 字符窗口内的 <code>&lt;dt&gt;键&lt;/dt&gt;&lt;dd&gt;值&lt;/dd&gt;</code>，取「开始时间 / 活动时间 / 活动地点 / 集合地点 / 活动类型」。</li><li><strong>绝对时间</strong>：Discuz 会把近期时间显示成「昨天 19:00」之类的相对时间，真实时间藏在 <code>&lt;span title=&quot;2026-12-27 19:00&quot;&gt;</code> 里，解析时优先取 <code>title</code>。</li><li><strong>正文摘要</strong>：找 <code>&lt;td class=&quot;t_f&quot; id=&quot;postmessage_\d+&quot;&gt;</code>，再用<strong>嵌套深度配对</strong>（<code>extractTdBody</code>）取完整的 <code>&lt;/td&gt;</code>。为什么不用非贪婪正则？因为活动帖正文里常嵌着另一张表格，非贪婪会在内层第一个 <code>&lt;/td&gt;</code> 处提前截断，导致 tid=19764 这类帖子丢失表格和后续正文。若取到的片段里还有第二层同名 <code>t_f</code>，则再向里取一层（活动插件结构）。摘要上限 1200 字，推送里截 120 字。</li><li><strong>清理干扰</strong>：去掉 <code>&lt;i class=&quot;pstatus&quot;&gt;</code>（「本帖最后由…编辑」提示）、脚本/样式标签，HTML 实体还原后再压缩空白。</li></ul><hr/><h3 id="h10">4. 链路 B 详解：新帖如何自动推到 WxPusher App</h3><p>这一段全部在同一个 Worker 的 <code>scheduled()</code> 里完成，由 Cloudflare Cron 每 5 分钟触发一次（Cron 表达式 <code>*/5 * * * *</code>，在 Dashboard 上显示为 <code>Every 5 minutes</code>；显示的下次运行时间是 <strong>UTC</strong>，比北京时间慢 8 小时）。</p><h4 id="h11">4.1 六步流程</h4><ol><li><strong>抓列表</strong>：<code>fetchAndCache(LIST_URL, 2)</code>，带 2 轮重试。</li><li><strong>挑出新帖</strong>：正则提取第一页所有 <code>tid</code>，过滤条件为&lt;br/&gt;&lt;code&gt;tid &amp;gt; BASELINE_MAX_TID (19770)&lt;/code&gt; &lt;strong&gt;且&lt;/strong&gt; &lt;code&gt;tid&lt;/code&gt; 不在 KV 的 &lt;code&gt;pushed_tids&lt;/code&gt; 中，单次最多取 3 条（&lt;code&gt;MAX_PUSH_PER_CRON = 3&lt;/code&gt;）防止限流和超时。</li><li><code>19770</code> 是 2026-12-25 启用 Worker 推送时的论坛最大 tid，作为<strong>历史基线</strong>，避免一上线就把几百条老帖全推一遍。</li><li><strong>串行抓详情</strong>：把「预热用的最新 3 帖」和「待推送新帖」合并去重，逐个抓取（<strong>不并发</strong>，因为老站并发容易断连）。每次请求 20 秒超时、失败 600ms 后重试，共 2 轮；失败时打印真实错误原因。</li><li><strong>解析成消息</strong>：<code>parseDetail()</code> 得到标题、发帖人、发帖时间、活动时间/地点/类型、120 字简要、原帖链接；<code>buildMessage()</code> 拼成 WxPusher App 消息卡片，并附带「查看活动原帖」与「打开活动汇总页」两个链接。</li><li><strong>POST WxPusher</strong>：调用 <code>https://wxpusher.zjiecode.com/api/send/message/simple-push</code>，请求体带 <code>spt</code>（极简推送令牌）、<code>content</code>、<code>summary</code>、<code>contentType: 2</code>、<code>url</code>。返回 <code>code === 1000</code> 且明细全部成功才算推送成功。</li><li><strong>写 KV 去重</strong>：只有成功的 tid 才 <code>pushed.add(tid)</code> 并写回 <code>SRVF_STATE</code> KV 的 <code>pushed_tids</code>。<strong>失败不写 KV</strong>，下一轮 Cron 会自动重试，保证不漏推、也不重复轰炸。</li></ol><h4 id="h12">4.2 为什么推送不需要 GitHub Actions</h4><p>原来的 <code>notify.py</code> + <code>data/push_queue.json</code> 仍在仓库里，作为静态数据链路的兜底和手动测试入口（可在 Actions 页面勾选「发送一条 WxPusher 测试推送」），但<strong>不再承担及时通知</strong>。原因是 Actions 免费版 cron 延迟严重：tid=19772 发于 12-25 10:11，而线上最后一次 Actions 抓取停在 09:03，5 个多小时没跑，新帖根本没进入 <code>activities.json</code>，自然无从推送。</p><p>迁到 Worker 后，检测、抓取、推送、去重全部在 Cloudflare 边缘一次完成，不依赖仓库文件更新，实测 <strong>15:27:24 成功推送 tid=19772</strong>（就是那条「20261227 元旦演习通信方案商讨」）。</p><h4 id="h13">4.3 凭证与隐私边界</h4><div><table><thead><tr><th>凭证</th><th>存放位置</th><th>用途</th></tr></thead><tbody><tr><td><code>WXPUSHER_SPT</code></td><td>Cloudflare Worker → 设置 → 变量和机密（勾「密钥」）</td><td>Worker Cron 推送，代码里只读 <code>env.WXPUSHER_SPT</code></td></tr><tr><td><code>WXPUSHER_SPT</code></td><td>GitHub 仓库 Secrets</td><td><code>notify.py</code> 兜底/测试推送</td></tr><tr><td><code>SRVF_STATE</code></td><td>Cloudflare KV 命名空间</td><td>存 <code>pushed_tids</code> 已推 tid 数组</td></tr></tbody></table></div><p>公开页面、公开仓库代码、公开日志里<strong>都没有任何 SPT / UID / sharecode / 真名 / 定位</strong>。Worker 也不提供任何可供外部 HTTP 请求触发推送的入口——只能由 Cron 触发。</p><hr/><h3 id="h14">5. 链路 C：GitHub Actions 静态快照（历史与兜底）</h3><p><code>BD7OVY/srvf-activities</code> 仓库里的 <code>.github/workflows/update.yml</code>：</p><ul><li><code>schedule: &#x27;*/20 * * * *&#x27;</code> + <code>workflow_dispatch</code> 手动触发（带 <code>test_push</code> 开关）。</li><li>步骤：<code>actions/checkout@v4</code> → <code>python3 scripts/scrape.py</code>（只扫列表前 3 页、增量抓新 tid、未结束活动每 6 小时重抓、结束超 90 天归档剔除）→ <code>python3 scripts/notify.py</code>（从环境变量读 Secrets，队列去重 + 10/30/60 分钟退避重试，日志脱敏）→ <code>git commit &amp; push</code> 更新 <code>data/activities.json</code>、<code>scripts/state.json</code>、<code>data/push_queue.json</code>，触发 GitHub Pages 更新。</li><li>统一用 <code>CN_TZ = timezone(timedelta(hours=8))</code> 输出北京时间 ISO，修复了早期 Actions runner 为 UTC 导致时间错 8 小时的问题。</li></ul><p>它现在的定位是：<strong>给页面提供一份永远可用的静态 JSON 兜底</strong>，并保留手动测试推送的能力；实时性由 Worker 负责。</p><hr/><h3 id="h15">6. 用到的工具与网站清单</h3><div><table><thead><tr><th>名称</th><th>类型</th><th>在本项目里的角色</th></tr></thead><tbody><tr><td><code>http://www.srvf.cn</code></td><td>源网站（Discuz! 论坛）</td><td>活动版 <code>fid=45</code> 是唯一数据源；纯 HTTP + GBK + 无 CORS</td></tr><tr><td>GitHub / GitHub Pages</td><td>代码托管 + 静态托管</td><td>存放 <code>srvf-activities</code> 页面与静态 JSON，发布 <code>bd7ovy.github.io</code></td></tr><tr><td>GitHub Actions</td><td>定时任务</td><td>每 20 分钟跑 Python 抓取与提交（现为兜底）， Secrets 存凭证</td></tr><tr><td>Cloudflare Workers</td><td>边缘计算</td><td><code>srvf-api</code>，承担转码代理、CORS、缓存、新帖检测与推送</td></tr><tr><td>Cloudflare KV</td><td>键值数据库</td><td><code>SRVF_STATE</code> 存已推送 tid，实现跨次运行去重</td></tr><tr><td>Cloudflare Cron Triggers</td><td>定时器</td><td><code>*/5 * * * *</code>，每 5 分钟唤醒 Worker 预热 + 检测 + 推送</td></tr><tr><td>Cloudflare Cache API</td><td>边缘缓存</td><td>TTL 300s，承接页面秒开与 <code>fresh=1</code> 强制刷新</td></tr><tr><td><code>bd7ovy.qzz.io</code></td><td>自有域名（Cloudflare DNS）</td><td>绑定 <code>srvf-api.bd7ovy.qzz.io</code>；<code>workers.dev</code> 在大陆常被墙，故用自有域</td></tr><tr><td>WxPusher</td><td>第三方推送服务</td><td>极简推送 SPT API，把消息送达 WxPusher App 的极简推送收件箱</td></tr><tr><td>Python 3 标准库</td><td>开发语言</td><td><code>scrape.py</code>、<code>notify.py</code>，只用 <code>urllib/re/json/html/pathlib</code>，Actions 免装依赖</td></tr><tr><td>JavaScript（Worker / 浏览器）</td><td>开发语言</td><td><code>worker.js</code>、<code>live.js</code>，正则解析 + fetch + Cache API</td></tr><tr><td>Node.js</td><td>本地验证</td><td>用真实论坛 HTML mock 模拟 Cron，验证解析、去重与消息格式</td></tr><tr><td>Cloudflare Dashboard / Observability</td><td>运维界面</td><td>配 Secret、建 KV、看 Cron 日志（日志有摄取延迟且时间戳为 GMT+8）</td></tr></tbody></table></div><hr/><h3 id="h16">7. 关键文件地图</h3><div><table><thead><tr><th>文件</th><th>位置</th><th>作用</th></tr></thead><tbody><tr><td><code>worker.js</code></td><td><code>bd7ovy.github.io/cloudflare-worker/srvf-api/</code></td><td><strong>当前核心</strong>：代理 + 预热 + 新帖检测 + WxPusher 推送，线上实际运行的就是它</td></tr><tr><td><code>wrangler.jsonc</code> / <code>README.md</code></td><td>同上</td><td>Wrangler 配置（含 KV 绑定占位与 Cron）与运维说明</td></tr><tr><td><code>index.html</code></td><td><code>srvf-activities/</code></td><td>活动汇总页：蓝色主题、排序、顶部提示、到顶/到底、「我的报名」</td></tr><tr><td><code>scripts/live.js</code></td><td><code>srvf-activities/scripts/</code></td><td>浏览器端实时抓取、解析、四级降级、<code>fresh=1</code> 刷新</td></tr><tr><td><code>scripts/scrape.py</code></td><td>同上</td><td>Python 抓取器（Actions 用），含 <code>extract_td_body</code> 深度配对</td></tr><tr><td><code>scripts/notify.py</code></td><td>同上</td><td>Actions 侧 WxPusher 推送与队列，支持 <code>--test</code> 手动测试</td></tr><tr><td><code>.github/workflows/update.yml</code></td><td><code>srvf-activities/.github/workflows/</code></td><td>Actions 定时任务定义</td></tr><tr><td><code>data/activities.json</code></td><td><code>srvf-activities/data/</code></td><td>静态活动数据快照（页面兜底）</td></tr><tr><td><code>data/push_queue.json</code> / <code>scripts/state.json</code></td><td>同上</td><td>Actions 侧推送队列/基线、详情缓存状态</td></tr><tr><td><code>SRVF-实时抓取与推送开发文档.md</code></td><td><code>srvf-activities/docs/</code></td><td>本文档</td></tr><tr><td><code>srvf-worker-部署教程.html</code></td><td><code>E:\workbuddy\</code></td><td>Dashboard 纯鼠标部署教程，内嵌一键复制的完整 <code>worker.js</code></td></tr></tbody></table></div><hr/><h3 id="h17">8. 关键参数速查</h3><div><table><thead><tr><th>参数</th><th>值</th><th>含义</th></tr></thead><tbody><tr><td><code>TTL</code></td><td><code>300</code> 秒</td><td>Worker 缓存有效期，与 Cron 周期一致</td></tr><tr><td>Cron</td><td><code>*/5 * * * *</code></td><td>每 5 分钟预热 + 检测 + 推送</td></tr><tr><td><code>PREWARM_DETAILS</code></td><td><code>3</code></td><td>每次预热最新 3 条详情</td></tr><tr><td><code>MAX_PUSH_PER_CRON</code></td><td><code>3</code></td><td>单次 Cron 最多推 3 条新帖</td></tr><tr><td><code>BASELINE_MAX_TID</code></td><td><code>19770</code></td><td>启用推送时的历史基线，只推更大的 tid</td></tr><tr><td><code>KV_KEY</code></td><td><code>pushed_tids</code></td><td>KV 里存已推送 tid 数组的键名</td></tr><tr><td>源站超时 / 重试</td><td><code>20s</code> / <code>2</code> 轮</td><td>每个详情请求串行执行，应对老站慢速断连</td></tr><tr><td><code>CONTENT_MAX</code></td><td><code>1200</code> 字</td><td>活动详情正文摘要上限；推送消息摘要 120 字</td></tr><tr><td>推送接口</td><td><code>.../simple-push</code></td><td>WxPusher 极简推送，<code>contentType: 2</code>（HTML）</td></tr></tbody></table></div><hr/><h3 id="h18">9. 演进史：为什么最终长成这样</h3><ol><li><strong>最初</strong>：Python 定时抓论坛 → 生成 <code>activities.json</code> → GitHub Pages 展示。问题是页面刷新读的是静态 JSON，且 Actions 延迟、时间用了 UTC。</li><li><strong>加实时刷新</strong>：浏览器端 <code>live.js</code> 直接经公共 CORS 代理抓论坛，但公共代理不稳定；改做 WorkBuddy 专属 JSONP 代理，分享链接含 sharecode 不便公开。</li><li><strong>上 Cloudflare Worker</strong>：自建转码代理（白名单 + GBK→UTF-8 + CORS + Cache API），Cron 每 5 分钟预热，点击刷新 <code>fresh=1</code>。期间修过 <code>workers.dev</code> 不可达（绑自有域）、0 字节响应（补齐浏览器请求头 + <code>redirect:&#x27;follow&#x27;</code>）、tid=19764 表格截断（改 <code>&lt;td&gt;</code> 深度配对）。</li><li><strong>修推送</strong>：tid=19772 发帖后 Actions 5 小时多未运行，证明免费版 cron 不可靠。于是把「新帖检测 + WxPusher 推送 + KV 去重」合并进 Worker 的 5 分钟 Cron。</li><li><strong>修源站抖动</strong>：首次部署后日志出现 <code>详情抓取失败 tid=19772/19773: Network connection lost</code>，改为详情串行 + 20s 超时 + 2 轮重试 + 打印真实错误。</li><li><strong>验收通过</strong>：2026-12-25 15:27:24 收到 tid=19772 推送，标题、时间、地点、类型、发帖人、简要、原帖与汇总页链接均正确。</li></ol><hr/><h3 id="h19">10. 排错速查（看 Cloudflare 日志）</h3><div><table><thead><tr><th>日志关键字</th><th>含义</th><th>处理</th></tr></thead><tbody><tr><td><code>未配置 WXPUSHER_SPT，跳过新帖推送</code></td><td>没配 Secret 或误勾成普通「变量」</td><td>Dashboard → 设置 → 变量和机密，确认勾了「密钥」</td></tr><tr><td><code>未绑定 SRVF_STATE KV，跳过新帖推送</code></td><td>KV 未建或未绑定到<strong>生产</strong>环境</td><td>先在 存储/Storage → KV 建命名空间，再回 设置 → 绑定 添加 <code>SRVF_STATE</code>，最后点「部署」</td></tr><tr><td><code>预热完成：列表 + 3/3 条详情</code></td><td>正常（带斜杠计数的是带重试的最终版）</td><td>无需操作</td></tr><tr><td><code>预热完成：列表 + 3 条详情</code></td><td>无斜杠 = 旧版代码</td><td>只需复制最终版 <code>worker.js</code> 覆盖部署一次</td></tr><tr><td><code>详情抓取失败 tid=...：&lt;原因&gt;</code></td><td>源站慢或断连，失败不写 KV</td><td>等下一轮自动重试；若持续失败检查源站连通性</td></tr><tr><td><code>推送失败 tid=... code=... msg=...</code></td><td>KV/Secret 已读到，WxPusher 侧报错</td><td>根据 code/msg 排查 SPT 是否有效或被限流</td></tr><tr><td><code>已推送 tid=...</code> / <code>推送完成：成功 N 条</code></td><td>推送成功</td><td>WxPusher App 查收</td></tr><tr><td><code>无待推送新帖</code></td><td>KV 去重生效，无新增 tid &gt; 19770</td><td>正常，不会出现重复推送</td></tr></tbody></table></div><blockquote><p>日志时间戳为 <code>GMT+8</code>（北京时间），Observability 有摄取延迟且不会自动滚到最新；排查时只看<strong>改动之后的新记录</strong>。</p></blockquote><hr/><h3 id="h20">11. 日常维护备忘</h3><ul><li><strong>换电脑 / 重新部署</strong>：直接照 <code>srvf-worker-部署教程.html</code> 走 6 步；Secret 和 KV 一旦建好不用重建，只需覆盖 <code>worker.js</code>。</li><li><strong>调整历史基线</strong>：若以后想推送更早的帖子，改 <code>BASELINE_MAX_TID</code> 并重新部署；注意可能一次推大量旧帖。</li><li><strong>清空已推记录</strong>：删除 KV 命名空间 <code>SRVF_STATE</code> 里的 <code>pushed_tids</code> 键即可重新推送（慎用，会重推 19770 之后所有列表帖）。</li><li><strong>隐私红线</strong>：公开网络只保留 <code>BD7OVY</code>，不得出现真名与深圳定位；<code>tar1090-cn</code> 非本人维护；任何 SPT / UID / sharecode 只能放 Secrets，绝不写进公开代码或聊天。</li></ul>
     </article>
 
     <div class="blog-foot">
-      <span>BD7OVY · 2026-12-24</span>
+      <span>BD7OVY · 2026-12-25</span>
       <span><a href="https://github.com/BD7OVY/bd7ovy.github.io/tree/main/cloudflare-worker/srvf-api">查看本文配套代码 →</a></span>
     </div>
   </main>
