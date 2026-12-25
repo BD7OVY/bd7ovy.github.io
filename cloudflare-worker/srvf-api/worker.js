@@ -1,14 +1,21 @@
-/* SRVF 活动版块 · Cloudflare Worker 转码代理 + Cron 预热缓存
- * 只做受限白名单的 GBK -> UTF-8 + CORS + Cache API 短缓存；解析逻辑仍在前端 live.js
+/* SRVF 活动版块 · Cloudflare Worker 转码代理 + Cron 预热缓存 + 新帖 WxPusher 推送
+ * 代理：受限白名单的 GBK -> UTF-8 + CORS + Cache API 短缓存；解析逻辑仍在前端 live.js
  * 白名单：http://www.srvf.cn 的 forumdisplay&fid=45 与 viewthread&tid=数字
  * 缓存：Cron 每 5 分钟预热列表 + 最新 3 帖详情，TTL 300s 与周期对齐
  * 实时：请求带 fresh=1 时绕过缓存直抓官网并刷新缓存
+ * 推送：同一次 Cron 检测列表新帖，抓详情后 POST WxPusher 极简推送 SPT；
+ *       已推 tid 存 KV（SRVF_STATE / pushed_tids），凭证只从 env.WXPUSHER_SPT 读取
  */
 
 const ORIGIN = 'http://www.srvf.cn';
 const LIST_URL = ORIGIN + '/forum.php?mod=forumdisplay&fid=45';
-const TTL = 300;            // 秒，与 Cron 间隔一致
-const PREWARM_DETAILS = 3;  // 预热时附带抓取的最新详情帖数
+const LIST_PAGE = 'https://bd7ovy.github.io/srvf-activities/';
+const PUSH_URL = 'https://wxpusher.zjiecode.com/api/send/message/simple-push';
+const TTL = 300;                 // 秒，与 Cron 间隔一致
+const PREWARM_DETAILS = 3;       // 预热时附带抓取的最新详情帖数
+const MAX_PUSH_PER_CRON = 3;     // 单次 Cron 最多推送条数，避免限流与超时
+const BASELINE_MAX_TID = 19770;  // 2026-12-25 启用 Worker 推送时的历史基线（<= 此 tid 不推）
+const KV_KEY = 'pushed_tids';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const CORS = {
@@ -99,21 +106,194 @@ async function probe() {
   return json({ ok: results.some(x => x.hasThread), results });
 }
 
+/* ---------------- 新帖解析与 WxPusher 推送 ---------------- */
+
+function esc(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function stripTags(s) {
+  return String(s || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<i class="pstatus">[\s\S]*?<\/i>/gi, ' ')
+    .replace(/<\/?(?:br|div|p|tr|td|li|ul|ol|table|h[1-6]|blockquote)[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/[ \t\r\f\v]+/g, ' ')
+    .replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n')
+    .trim();
+}
+
+function extractTdBody(html, start) {
+  // 与 Python 版一致：按 <td> 嵌套深度配对，兼容活动正文嵌套表格
+  let depth = 1, i = start;
+  while (i < html.length) {
+    const ot = html.indexOf('<td', i), ct = html.indexOf('</td>', i);
+    if (ct < 0) return '';
+    if (ot >= 0 && ot < ct) { depth++; i = ot + 3; }
+    else { depth--; i = ct + 5; if (depth === 0) return html.slice(start, ct); }
+  }
+  return '';
+}
+
+function parseDetail(html, tid) {
+  const titleM = html.match(/<span id="thread_subject">([\s\S]*?)<\/span>/);
+  const title = titleM ? stripTags(titleM[1]) : '（无标题）';
+  const authorM = html.match(/<a[^>]*class="xw1"[^>]*>([\s\S]*?)<\/a>/);
+  const author = authorM ? stripTags(authorM[1]) : '';
+  const timeM = html.match(/<em id="authorposton\d+">[\s\S]*?<span title="([\d-]+ [\d:]+)"/);
+  const postTime = timeM ? timeM[1].slice(0, 16) : '';
+
+  const item = {
+    tid, title, author, post_time: postTime,
+    activity_start: '', activity_end: '', location: '', activity_type: '', brief: '',
+    post_url: ORIGIN + '/forum.php?mod=viewthread&tid=' + tid,
+  };
+  const actStart = html.indexOf('<div class="act pbm cl">');
+  const act = actStart < 0 ? '' : html.slice(actStart, actStart + 6000);
+  const dtRe = /<dt>([\s\S]*?)<\/dt>\s*<dd>([\s\S]*?)<\/dd>/g;
+  let m;
+  while ((m = dtRe.exec(act)) !== null) {
+    const k = stripTags(m[1]).replace(/[:：]$/, '');
+    const raw = m[2];
+    const v = stripTags(raw).replace(/\s+/g, ' ').trim();
+    if (k === '开始时间' || k === '活动时间') {
+      // 绝对时间可能藏在 <span title="..."> 里（近期时间会渲染成相对时间）
+      const parts = raw.split('至');
+      const pick = seg => {
+        const tm = seg.match(/(\d{4}-\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2})/);
+        return tm ? tm[1].replace(/-(\d)(?=\s|-|$)/g, '-0$1') : '';
+      };
+      item.activity_start = pick(parts[0] || '');
+      item.activity_end = parts.length > 1 ? pick(parts[1]) : '';
+    } else if (k === '活动地点' || k === '集合地点') {
+      if (!item.location) item.location = v;
+    } else if (k === '活动类型') item.activity_type = v;
+  }
+  const tfRe = /<td class="t_f" id="postmessage_\d+"[^>]*>/;
+  const bodyM = html.match(tfRe);
+  if (bodyM) {
+    let frag = extractTdBody(html, bodyM.index + bodyM[0].length);
+    // 活动插件会把真实正文再嵌一层同名 t_f（外层混有插件界面），取里层
+    const inner = frag.match(tfRe);
+    if (inner) frag = extractTdBody(frag, inner.index + inner[0].length);
+    const brief = stripTags(frag).replace(/\s+/g, ' ').trim();
+    item.brief = brief.length > 120 ? brief.slice(0, 120).replace(/\s+$/, '') + '…' : brief;
+  }
+  return item;
+}
+
+function buildMessage(item) {
+  const parts = ['<b>🆕 SRVF 新活动：' + esc(item.title) + '</b>'];
+  if (item.activity_start) {
+    const t = item.activity_start + (item.activity_end ? ' 至 ' + item.activity_end : '');
+    parts.push('活动时间：' + esc(t));
+  }
+  if (item.location) parts.push('活动地点：' + esc(item.location));
+  if (item.activity_type) parts.push('活动类型：' + esc(item.activity_type));
+  if (item.author) parts.push('发帖人：' + esc(item.author));
+  if (item.brief) parts.push('简要：' + esc(item.brief));
+  parts.push('<a href="' + esc(item.post_url) + '">查看活动原帖</a> · <a href="' + LIST_PAGE + '">打开活动汇总页</a>');
+  return {
+    content: parts.join('<br/>'),
+    summary: ('SRVF新活动：' + item.title).slice(0, 100),
+  };
+}
+
+async function loadPushed(env) {
+  try {
+    const raw = await env.SRVF_STATE.get(KV_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch (e) {
+    console.error('读取 KV 失败：' + e);
+    return null;
+  }
+}
+
+async function sendPush(env, item) {
+  const spt = String(env.WXPUSHER_SPT || '').trim();
+  const msg = buildMessage(item);
+  const r = await fetch(PUSH_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'SRVF-Worker-Notifier/1.0' },
+    body: JSON.stringify({ spt, ...msg, contentType: 2, url: item.post_url }),
+  });
+  const data = await r.json().catch(() => ({}));
+  const ok = data && data.code === 1000 &&
+    (!Array.isArray(data.data) || data.data.length === 0 || data.data.every(d => d && d.code === 1000));
+  return { ok, code: data && data.code, msg: data && data.msg };
+}
+
+async function pickFreshIds(env, listText) {
+  const spt = String(env.WXPUSHER_SPT || '').trim();
+  if (!spt) { console.log('未配置 WXPUSHER_SPT，跳过新帖推送'); return null; }
+  if (!env.SRVF_STATE) { console.log('未绑定 SRVF_STATE KV，跳过新帖推送'); return null; }
+  const pushed = await loadPushed(env);
+  if (pushed === null) return null;
+  const allIds = [...new Set([...listText.matchAll(/<tbody id="normalthread_(\d+)">/g)].map(m => m[1]))];
+  const freshIds = allIds
+    .filter(tid => Number(tid) > BASELINE_MAX_TID && !pushed.has(tid))
+    .slice(0, MAX_PUSH_PER_CRON);
+  return { freshIds, pushed };
+}
+
+async function pushNewPosts(freshIds, pushed, detailTexts, env) {
+  let okCount = 0, failCount = 0;
+  for (const tid of freshIds) {
+    const html = detailTexts.get(tid);
+    if (!html) { console.error('详情抓取失败 tid=' + tid); failCount++; continue; }
+    const item = parseDetail(html, tid);
+    try {
+      const r = await sendPush(env, item);
+      if (r.ok) {
+        pushed.add(tid);
+        okCount++;
+        console.log('已推送 tid=' + tid + '：' + item.title);
+      } else {
+        failCount++;
+        console.error('推送失败 tid=' + tid + ' code=' + r.code + ' msg=' + r.msg);
+      }
+    } catch (e) {
+      failCount++;
+      console.error('推送异常 tid=' + tid + '：' + e);
+    }
+  }
+  if (okCount) {
+    await env.SRVF_STATE.put(KV_KEY, JSON.stringify([...pushed]));
+  }
+  console.log('推送完成：成功 ' + okCount + ' 条，失败 ' + failCount + ' 条');
+}
+
 export default {
-  // Cron 预热：每 5 分钟抓列表页 + 最新 3 帖详情并写入 Cache API
+  // Cron 每 5 分钟：预热列表 + 最新 3 帖详情，并检测/推送新帖
   async scheduled(controller, env, ctx) {
     try {
       const list = await fetchAndCache(new URL(LIST_URL));
-      const ids = [];
-      const re = /<tbody id="normalthread_(\d+)">/g;
-      let m;
-      while ((m = re.exec(list.text)) !== null && ids.length < PREWARM_DETAILS) ids.push(m[1]);
-      await Promise.all(ids.map(tid =>
-        fetchAndCache(new URL(ORIGIN + '/forum.php?mod=viewthread&tid=' + tid)).catch(() => null)
+      const ids = [...new Set([...list.text.matchAll(/<tbody id="normalthread_(\d+)">/g)].map(m => m[1]))];
+      const prewarmIds = ids.slice(0, PREWARM_DETAILS);
+      const state = await pickFreshIds(env, list.text);
+      const freshIds = state ? state.freshIds : [];
+      if (state && !freshIds.length) console.log('无待推送新帖');
+
+      // 预热详情与新帖详情合并抓取，最多 6 个并发（与免费版出站连接上限一致）
+      const detailTexts = new Map();
+      const need = [...new Set([...prewarmIds, ...freshIds])];
+      await Promise.all(need.map(tid =>
+        fetchAndCache(new URL(ORIGIN + '/forum.php?mod=viewthread&tid=' + tid))
+          .then(r => detailTexts.set(tid, r.text))
+          .catch(() => null)
       ));
-      console.log('预热完成：列表 + ' + ids.length + ' 条详情');
+      console.log('预热完成：列表 + ' + prewarmIds.length + ' 条详情');
+      if (state && freshIds.length) {
+        await pushNewPosts(freshIds, state.pushed, detailTexts, env);
+      }
     } catch (e) {
-      console.error('预热失败：' + e);
+      console.error('预热/推送失败：' + e);
     }
   },
 

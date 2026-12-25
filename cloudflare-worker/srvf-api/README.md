@@ -1,14 +1,28 @@
-# srvf-api · Cloudflare Worker 转码代理
+# srvf-api · Cloudflare Worker 转码代理 + 新帖推送
 
-为 `https://bd7ovy.github.io/srvf-activities/` 提供实时抓取能力：将纯 HTTP、GBK 编码、无 CORS 头的 SRVF 论坛活动版块页面，转成带 CORS 的 UTF-8 文本，并配合 Cache API + Cron 预热实现秒开与实时刷新。
+为 `https://bd7ovy.github.io/srvf-activities/` 提供实时抓取能力：将纯 HTTP、GBK 编码、无 CORS 头的 SRVF 论坛活动版块页面，转成带 CORS 的 UTF-8 文本，并配合 Cache API + Cron 预热实现秒开与实时刷新；同一次 Cron 还负责检测新帖并调用 WxPusher 极简推送 SPT，绕过 GitHub Actions 定时调度的高峰延迟。
 
 ## 文件说明
 
 | 文件 | 用途 |
 | --- | --- |
-| `worker.js` | Worker 完整代码（白名单代理、探针、Cron 预热、`fresh=1` 强制实时） |
-| `wrangler.jsonc` | Wrangler 配置（含 `*/5 * * * *` Cron Trigger） |
+| `worker.js` | Worker 完整代码（白名单代理、探针、Cron 预热、`fresh=1` 强制实时、新帖检测与 WxPusher 推送） |
+| `wrangler.jsonc` | Wrangler 配置（含 `*/5 * * * *` Cron Trigger 与 `SRVF_STATE` KV 绑定） |
 | `README.md` | 本说明 |
+
+## 新帖推送配置（两条命令）
+
+1. 创建 KV namespace，把输出里的 `id` 填进 `wrangler.jsonc` 的 `SRVF_STATE.id`：
+   ```bash
+   npx wrangler kv namespace create SRVF_STATE
+   ```
+2. 设置 WxPusher 极简推送 SPT 为 Worker Secret（不进代码、不进日志）：
+   ```bash
+   npx wrangler secret put WXPUSHER_SPT
+   ```
+3. 部署：`npx wrangler deploy`
+
+推送规则：每 5 分钟 Cron 扫活动版第一页，仅推 `tid > BASELINE_MAX_TID`（当前 19770，即启用推送时的历史基线）且不在 KV `pushed_tids` 中的新帖，单次最多 3 条；详情抓取复用已验证的浏览器请求头 + GBK 解码；推送成功才写入 KV，失败下次 Cron 自动重试。前端公开接口不含任何凭证，也不提供触发推送的 HTTP 入口。
 
 ## 部署方式
 
@@ -42,4 +56,4 @@ wrangler deploy
 
 ## 免费版限额参考
 
-100,000 请求/日、10 ms CPU/请求、50 子请求/请求、6 并发出站连接、5 个 Cron Trigger/账号。当前每次预热 8 次子请求（列表 + 3 详情各 1 fetch + 1 cache put）。
+100,000 请求/日、10 ms CPU/请求、50 子请求/请求、6 并发出站连接、5 个 Cron Trigger/账号。当前每次 Cron 最多 1 次列表 + 6 次详情 fetch（缓存写入合计不超过 14 次子请求）+ 3 次 WxPusher POST，详情抓取并发上限 6。
