@@ -5,6 +5,7 @@
  * 实时：请求带 fresh=1 时绕过缓存直抓官网并刷新缓存
  * 推送：同一次 Cron 检测列表新帖，抓详情后 POST WxPusher 极简推送 SPT；
  *       已推 tid 存 KV（SRVF_STATE / pushed_tids），凭证只从 env.WXPUSHER_SPT 读取
+ * 容错：源站为慢速纯 HTTP 老站，详情串行抓取 + 20s 超时 + 2 轮重试，失败不写 KV 下轮自动重试
  */
 
 const ORIGIN = 'http://www.srvf.cn';
@@ -62,11 +63,30 @@ function cacheKey(t) {
   return new Request('https://srvf-api.cache/' + t.pathname + t.search, { method: 'GET' });
 }
 
-async function fetchAndCache(t) {
-  const upstream = await fetch(t.toString(), { redirect: 'follow', headers: HEADERS });
-  if (!upstream.ok) throw new Error('origin ' + upstream.status);
-  const text = new TextDecoder('gbk').decode(await upstream.arrayBuffer());
-  if (!text) throw new Error('origin empty body');
+async function fetchOriginText(t, tries = 1) {
+  // srvf.cn 为纯 HTTP 老站，响应常在 15~30s 且偶发断连：带超时与重试
+  let lastErr;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const upstream = await fetch(t.toString(), {
+        redirect: 'follow',
+        headers: HEADERS,
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!upstream.ok) throw new Error('origin ' + upstream.status);
+      const text = new TextDecoder('gbk').decode(await upstream.arrayBuffer());
+      if (!text) throw new Error('origin empty body');
+      return text;
+    } catch (e) {
+      lastErr = e;
+      if (i < tries - 1) await new Promise(r => setTimeout(r, 600));
+    }
+  }
+  throw lastErr;
+}
+
+async function fetchAndCache(t, tries = 1) {
+  const text = await fetchOriginText(t, tries);
   const fetchedAt = nowISO();
   const resp = new Response(text, {
     status: 200,
@@ -273,22 +293,25 @@ export default {
   // Cron 每 5 分钟：预热列表 + 最新 3 帖详情，并检测/推送新帖
   async scheduled(controller, env, ctx) {
     try {
-      const list = await fetchAndCache(new URL(LIST_URL));
+      const list = await fetchAndCache(new URL(LIST_URL), 2);
       const ids = [...new Set([...list.text.matchAll(/<tbody id="normalthread_(\d+)">/g)].map(m => m[1]))];
       const prewarmIds = ids.slice(0, PREWARM_DETAILS);
       const state = await pickFreshIds(env, list.text);
       const freshIds = state ? state.freshIds : [];
       if (state && !freshIds.length) console.log('无待推送新帖');
 
-      // 预热详情与新帖详情合并抓取，最多 6 个并发（与免费版出站连接上限一致）
+      // 老站并发容易断连：详情串行抓取，每次最多重试 2 轮，失败打印真实原因
       const detailTexts = new Map();
       const need = [...new Set([...prewarmIds, ...freshIds])];
-      await Promise.all(need.map(tid =>
-        fetchAndCache(new URL(ORIGIN + '/forum.php?mod=viewthread&tid=' + tid))
-          .then(r => detailTexts.set(tid, r.text))
-          .catch(() => null)
-      ));
-      console.log('预热完成：列表 + ' + prewarmIds.length + ' 条详情');
+      for (const tid of need) {
+        try {
+          const r = await fetchAndCache(new URL(ORIGIN + '/forum.php?mod=viewthread&tid=' + tid), 2);
+          detailTexts.set(tid, r.text);
+        } catch (e) {
+          console.error('详情抓取失败 tid=' + tid + '：' + e);
+        }
+      }
+      console.log('预热完成：列表 + ' + detailTexts.size + '/' + need.length + ' 条详情');
       if (state && freshIds.length) {
         await pushNewPosts(freshIds, state.pushed, detailTexts, env);
       }
