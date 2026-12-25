@@ -3,8 +3,9 @@
  * 白名单：http://www.srvf.cn 的 forumdisplay&fid=45 与 viewthread&tid=数字
  * 缓存：Cron 每 5 分钟预热列表 + 最新 3 帖详情，TTL 300s 与周期对齐
  * 实时：请求带 fresh=1 时绕过缓存直抓官网并刷新缓存
- * 推送：同一次 Cron 检测列表新帖，抓详情后 POST WxPusher 极简推送 SPT；
- *       已推 tid 存 KV（SRVF_STATE / pushed_tids），凭证只从 env.WXPUSHER_SPT 读取
+ * 推送：同一次 Cron 检测列表新帖，抓详情后只推未开始/进行中的活动（与页面默认「待参加」视图一致），
+ *       经 POST WxPusher 极简推送 SPT 送达 App；已处理 tid 存 KV（SRVF_STATE / pushed_tids），
+ *       凭证只从 env.WXPUSHER_SPT 读取
  * 容错：源站为慢速纯 HTTP 老站，详情串行抓取 + 20s 超时 + 2 轮重试，失败不写 KV 下轮自动重试
  */
 
@@ -262,12 +263,43 @@ async function pickFreshIds(env, listText) {
   return { freshIds, pushed };
 }
 
+function parseActivityTime(s) {
+  // 时间为北京时间 "YYYY-MM-DD HH:MM"，转成时间戳（+08:00）
+  if (!s) return null;
+  const m = String(s).match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const iso = m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0') +
+    'T' + m[4].padStart(2, '0') + ':' + m[5] + ':00+08:00';
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? null : t;
+}
+
+function isPushable(item) {
+  // 与前端 index.html 的 process()/filtered() 一致：仅未开始或未结束的活动推送
+  const start = parseActivityTime(item.activity_start);
+  const end = parseActivityTime(item.activity_end);
+  if (start === null) return false; // 时间待定，默认「待参加」视图不展示
+  const now = Date.now();
+  if (now < start) return true;                          // 未开始
+  if (!end && now < start + 2 * 3600 * 1000) return true; // 无结束时间，2 小时内视为进行中
+  if (end !== null && now <= end) return true;            // 进行中
+  return false;                                          // 已结束
+}
+
 async function pushNewPosts(freshIds, pushed, detailTexts, env) {
-  let okCount = 0, failCount = 0;
+  let okCount = 0, failCount = 0, skipCount = 0;
   for (const tid of freshIds) {
     const html = detailTexts.get(tid);
     if (!html) { console.error('详情抓取失败 tid=' + tid); failCount++; continue; }
     const item = parseDetail(html, tid);
+    if (!isPushable(item)) {
+      // 已结束或时间待定的补发帖：按规则不推，但记入 KV 避免每轮重复判断
+      pushed.add(tid);
+      skipCount++;
+      console.log('跳过已结束/时间待定 tid=' + tid + '：' + item.title +
+        '（活动时间 ' + (item.activity_start || '未知') + '）');
+      continue;
+    }
     try {
       const r = await sendPush(env, item);
       if (r.ok) {
@@ -283,10 +315,10 @@ async function pushNewPosts(freshIds, pushed, detailTexts, env) {
       console.error('推送异常 tid=' + tid + '：' + e);
     }
   }
-  if (okCount) {
+  if (okCount || skipCount) {
     await env.SRVF_STATE.put(KV_KEY, JSON.stringify([...pushed]));
   }
-  console.log('推送完成：成功 ' + okCount + ' 条，失败 ' + failCount + ' 条');
+  console.log('推送完成：成功 ' + okCount + ' 条，跳过 ' + skipCount + ' 条，失败 ' + failCount + ' 条');
 }
 
 export default {
