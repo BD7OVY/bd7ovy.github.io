@@ -3,8 +3,11 @@
   "name": "srvf-api",
   "main": "worker.js",
   "compatibility_date": "2026-12-22",
+  // Cloudflare Cron 使用 UTC；对应北京时间：
+  //   */15 0-14,23 * * * → 07:00-22:45 每 15 分钟（含 07:00 夜间汇总档）
+  //   0 15-22 * * *      → 23:00-06:00 每小时（静默时段，仅刷新网站缓存不推送）
   "triggers": {
-    "crons": ["*/5 * * * *"]
+    "crons": ["*/15 0-14,23 * * *", "0 15-22 * * *"]
   },
   "kv_namespaces": [
     { "binding": "SRVF_STATE", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }

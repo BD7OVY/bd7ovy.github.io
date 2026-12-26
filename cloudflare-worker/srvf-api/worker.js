@@ -1,13 +1,17 @@
-/* SRVF 活动版块 · Cloudflare Worker 转码代理 + Cron 检测 + 多人 WxPusher 推送
- * 代理：受限白名单的 GBK -> UTF-8 + CORS + Cache API 短缓存；解析逻辑仍在前端 live.js
+/* SRVF 活动版块 · Cloudflare Worker 转码代理 + Cron 检测 + 分时段 WxPusher App 推送
+ * 代理：受限白名单的 GBK -> UTF-8 + CORS + Cache API 缓存；解析逻辑仍在前端 live.js
  * 白名单：http://www.srvf.cn 的 forumdisplay&fid=45 与 viewthread&tid=数字
- * 缓存：TTL 300s；普通请求与 Cron 均缓存优先，fresh=1 绕过缓存直抓并刷新缓存
- * 节能：无新 tid 时跳过详情抓取（日请求从 ~1152 降到 ~288）；源站连续失败自动退避降级
- * 推送：所有新增 tid（含事后补发的已结束活动）一律推送，KV 去重；支持多人：
- *       ① WXPUSHER_SPT 可填多个 SPT（逗号/换行分隔，最多 10 个，走官方 sptList 批量接口）
- *       ② WXPUSHER_APP_TOKEN + WXPUSHER_UIDS / WXPUSHER_TOPIC_IDS 走标准多人/群发接口
- *       凭证只从 env 读取，日志脱敏、公开接口不含任何凭证
- * 容错：详情串行 + 15s 超时 + 1.5s 退避重试；失败不写 KV，下轮自动重试
+ * 缓存：页面请求缓存优先（TTL 3600s），Cron 每轮主动抓源站并覆盖缓存，fresh=1 绕过缓存直抓
+ * 时段（北京时间）：23:00–07:00 静默——照常刷新网站缓存、记录新帖，不发 WxPusher App 推送；
+ *                  07:00 档把夜间积压未推送新帖汇总成一条消息集中推送；
+ *                  其余时段逐条即时推送新帖。
+ * 状态（KV SRVF_STATE）：
+ *   processed_tids  已处理 tid（网站缓存已包含，避免重复计入新帖）
+ *   pushed_tids     已成功推送 tid（唯一防重复推送依据，兼容旧键）
+ *   nightly_pending 夜间待汇总 tid（静默时段入队，汇总成功后清空）
+ *   last_digest_date 上次夜间汇总成功的北京日期 YYYY-MM-DD（保证每天只汇总一次）
+ *   fail_state      源站连续失败退避状态
+ * 凭证只从 env 读取，日志脱敏、公开接口不含任何凭证
  */
 
 const ORIGIN = 'http://www.srvf.cn';
@@ -15,11 +19,14 @@ const LIST_URL = ORIGIN + '/forum.php?mod=forumdisplay&fid=45';
 const LIST_PAGE = 'https://bd7ovy.github.io/srvf-activities/';
 const PUSH_URL = 'https://wxpusher.zjiecode.com/api/send/message/simple-push';
 const STANDARD_PUSH_URL = 'https://wxpusher.zjiecode.com/api/send/message';
-const TTL = 300;                 // 秒，与 Cron 间隔一致
-const PREWARM_DETAILS = 0;       // 无新帖时不预热详情；详情由前端按需读缓存，节省约 75% 源站请求
-const MAX_PUSH_PER_CRON = 3;     // 单次 Cron 最多推送条数，避免限流与超时
+const TTL = 3600;                // 页面缓存有效期（秒）；Cron 每轮主动刷新并覆盖缓存
+const MAX_PUSH_PER_CRON = 3;     // 白天单次 Cron 最多逐条推送条数，避免限流与超时
+const MAX_DIGEST_ITEMS = 20;     // 07:00 汇总消息最多列出的条目数
 const BASELINE_MAX_TID = 19770;  // 2026-12-25 启用 Worker 推送时的历史基线（<= 此 tid 不推）
+const PROCESSED_KEY = 'processed_tids';
 const KV_KEY = 'pushed_tids';
+const PENDING_KEY = 'nightly_pending';
+const DIGEST_KEY = 'last_digest_date';
 const BACKOFF_KEY = 'fail_state';
 const FETCH_TIMEOUT = 15000;     // 单次源站请求超时（毫秒）
 const FETCH_RETRY_DELAY = 1500;  // 重试间隔（毫秒）
@@ -60,9 +67,26 @@ function textResp(text, extra = {}) {
   });
 }
 
+function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+
 function nowISO() {
   // 北京时间 ISO，去掉毫秒与前端现有格式保持一致
   return new Date(Date.now() + 8 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, '+08:00');
+}
+
+function beijingParts() {
+  // Cloudflare Cron 用 UTC，时段判断一律按北京时间（UTC+8）
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  return {
+    hour: d.getUTCHours(),
+    minute: d.getUTCMinutes(),
+    date: d.toISOString().slice(0, 10),
+  };
+}
+
+function isQuietHours(bj) {
+  // 每日 23:00 至次日 07:00 前静默
+  return bj.hour >= 23 || bj.hour < 7;
 }
 
 function cacheKey(t) {
@@ -165,7 +189,7 @@ function hasTargets(env) {
 async function postWxPusher(url, payload) {
   const r = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': 'SRVF-Worker-Notifier/1.1' },
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'SRVF-Worker-Notifier/1.2' },
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(15000),
   });
@@ -206,6 +230,28 @@ function extractTdBody(html, start) {
     else { depth--; i = ct + 5; if (depth === 0) return html.slice(start, ct); }
   }
   return '';
+}
+
+function parseListStubs(html) {
+  // 从列表页一次性提取 tid、标题、作者、发帖日期与原帖链接（供日志与 07:00 汇总使用）
+  const out = [];
+  const re = /<tbody id="normalthread_(\d+)">([\s\S]*?)<\/tbody>/g;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const tid = m[1], block = m[2];
+    const tm = block.match(/class="s xst">([\s\S]*?)<\/a>/);
+    const am = block.match(/<td class="by">\s*<cite>([\s\S]*?)<\/cite>/);
+    const dm = block.match(/<em>(?:<a[^>]*>)?<span[^>]*>([\s\S]*?)<\/span>/);
+    const dtm = dm && dm[1].match(/title="(\d{4}-\d{1,2}-\d{1,2})/);
+    out.push({
+      tid,
+      title: tm ? stripTags(tm[1]).replace(/\s+/g, ' ').trim() : '（无标题）',
+      author: am ? stripTags(am[1]).trim() : '',
+      post_date: dtm ? dtm[1] : (dm ? stripTags(dm[1]).trim() : ''),
+      post_url: ORIGIN + '/forum.php?mod=viewthread&tid=' + tid,
+    });
+  }
+  return out;
 }
 
 function parseDetail(html, tid) {
@@ -272,29 +318,51 @@ function buildMessage(item) {
   };
 }
 
-async function loadPushed(env) {
+function buildDigestMessage(items) {
+  // 07:00 夜间积压汇总：只列标题、日期与原帖链接，不抓详情，避免额外请求源站
+  const shown = items.slice(0, MAX_DIGEST_ITEMS);
+  const lines = ['<b>🌅 SRVF 夜间新活动汇总（' + items.length + ' 条）</b>'];
+  shown.forEach((s, i) => {
+    const date = s.post_date ? '（' + esc(s.post_date) + '）' : '';
+    lines.push((i + 1) + '. <a href="' + esc(s.post_url) + '">' + esc(s.title) + '</a>' + date);
+  });
+  if (items.length > shown.length) {
+    lines.push('…另有 ' + (items.length - shown.length) + ' 条，请到活动汇总页查看');
+  }
+  lines.push('<a href="' + LIST_PAGE + '">打开活动汇总页</a>');
+  return {
+    content: lines.join('<br/>'),
+    summary: ('SRVF 夜间新活动汇总：' + items.length + ' 条').slice(0, 100),
+  };
+}
+
+async function loadSet(env, key) {
   try {
-    const raw = await env.SRVF_STATE.get(KV_KEY);
+    const raw = await env.SRVF_STATE.get(key);
     if (!raw) return new Set();
     const arr = JSON.parse(raw);
     return new Set(Array.isArray(arr) ? arr.map(String) : []);
   } catch (e) {
-    console.error('读取 KV 失败：' + e);
+    console.error('读取 KV 失败 key=' + key + '：' + e);
     return null;
   }
 }
 
-async function sendPush(env, item) {
+async function saveSet(env, key, set) {
+  await env.SRVF_STATE.put(key, JSON.stringify([...set]));
+}
+
+async function sendPush(env, msg, targetUrl) {
   const t = pushTargets(env);
   if (!hasTargets(env)) return { ok: false, code: 0, msg: '未配置收件人' };
-  const msg = buildMessage(item);
+  const url = targetUrl || LIST_PAGE;
   let ok = true, code = 1000, err = '';
 
   // ① 极简推送：1 个 SPT 用 spt，多个用官方 sptList（最多 10 个）
   if (t.spts.length) {
     const payload = t.spts.length === 1
-      ? { spt: t.spts[0], ...msg, contentType: 2, url: item.post_url }
-      : { sptList: t.spts, ...msg, contentType: 2, url: item.post_url };
+      ? { spt: t.spts[0], ...msg, contentType: 2, url }
+      : { sptList: t.spts, ...msg, contentType: 2, url };
     const r = await postWxPusher(PUSH_URL, payload);
     if (!r.ok) {
       ok = false; code = r.code;
@@ -304,7 +372,7 @@ async function sendPush(env, item) {
 
   // ② 标准推送：一个 appToken 群发给多个 UID 和/或多个 Topic
   if (t.appToken && (t.uids.length || t.topicIds.length)) {
-    const payload = { appToken: t.appToken, ...msg, contentType: 2, url: item.post_url, verifyPayType: 0 };
+    const payload = { appToken: t.appToken, ...msg, contentType: 2, url, verifyPayType: 0 };
     if (t.uids.length) payload.uids = t.uids;
     if (t.topicIds.length) payload.topicIds = t.topicIds;
     const r = await postWxPusher(STANDARD_PUSH_URL, payload);
@@ -317,43 +385,31 @@ async function sendPush(env, item) {
   return { ok, code, msg: err };
 }
 
-async function pickFreshIds(env, listText) {
-  if (!hasTargets(env)) { console.log('未配置 WxPusher 收件人（SPT 或 appToken+UID），跳过新帖推送'); return null; }
-  if (!env.SRVF_STATE) { console.log('未绑定 SRVF_STATE KV，跳过新帖推送'); return null; }
-  const pushed = await loadPushed(env);
-  if (pushed === null) return null;
-  const allIds = [...new Set([...listText.matchAll(/<tbody id="normalthread_(\d+)">/g)].map(m => m[1]))];
-  const freshIds = allIds
-    .filter(tid => Number(tid) > BASELINE_MAX_TID && !pushed.has(tid))
-    .slice(0, MAX_PUSH_PER_CRON);
-  const t = pushTargets(env);
-  console.log('推送目标：SPT×' + t.spts.length + '，UID×' + t.uids.length + '，Topic×' + t.topicIds.length);
-  return { freshIds, pushed };
-}
-
-async function pushNewPosts(freshIds, pushed, detailTexts, env) {
+async function pushNewPosts(toPush, pushed, detailTexts, env) {
   let okCount = 0, failCount = 0;
-  for (const tid of freshIds) {
-    const html = detailTexts.get(tid);
-    if (!html) { console.error('详情抓取失败 tid=' + tid); failCount++; continue; }
-    const item = parseDetail(html, tid);
+  for (const s of toPush) {
+    const html = detailTexts.get(s.tid);
+    if (!html) { console.error('详情抓取失败 tid=' + s.tid); failCount++; continue; }
+    const item = parseDetail(html, s.tid);
+    if (!item.title || item.title === '（无标题）') item.title = s.title;
+    const msg = buildMessage(item);
     try {
-      const r = await sendPush(env, item);
+      const r = await sendPush(env, msg, s.post_url);
       if (r.ok) {
-        pushed.add(tid);
+        pushed.add(s.tid);
         okCount++;
-        console.log('已推送 tid=' + tid + '：' + item.title);
+        console.log('已推送 tid=' + s.tid + '：' + item.title);
       } else {
         failCount++;
-        console.error('推送失败 tid=' + tid + ' code=' + r.code + ' msg=' + r.msg);
+        console.error('推送失败 tid=' + s.tid + ' code=' + r.code + ' msg=' + r.msg);
       }
     } catch (e) {
       failCount++;
-      console.error('推送异常 tid=' + tid + '：' + e);
+      console.error('推送异常 tid=' + s.tid + '：' + e);
     }
   }
   if (okCount) {
-    await env.SRVF_STATE.put(KV_KEY, JSON.stringify([...pushed]));
+    await saveSet(env, KV_KEY, pushed);
   }
   console.log('推送完成：成功 ' + okCount + ' 条，失败 ' + failCount + ' 条');
 }
@@ -373,9 +429,26 @@ async function saveBackoff(env, state) {
   try { await env.SRVF_STATE.put(BACKOFF_KEY, JSON.stringify(state)); } catch {}
 }
 
+async function updateBackoff(env, backoff, originFail, degraded) {
+  if (originFail === 0) {
+    if (backoff.consecutive) await saveBackoff(env, { consecutive: 0, until: 0 });
+  } else {
+    const n = Math.min(backoff.consecutive + 1, 3);
+    const wait = Math.min(30 * 60000 * Math.pow(2, n - 1), 120 * 60000);
+    await saveBackoff(env, { consecutive: n, until: Date.now() + wait });
+    console.log('源站失败 ' + originFail + ' 次，退避 ' + Math.round(wait / 60000) +
+      ' 分钟（降低重试，' + (degraded ? '已处于退避模式' : '进入退避模式') + '）');
+  }
+}
+
 export default {
-  // Cron 每 5 分钟：缓存优先抓列表；仅当有新 tid 时抓详情并推送；连续失败自动降级退避
+  // Cron：白天每 15 分钟、夜间每 60 分钟（UTC 表达式见 wrangler.jsonc）
+  // 每轮主动抓列表刷新缓存；静默时段不推送，07:00 汇总夜间积压，其余时段逐条推送
   async scheduled(controller, env, ctx) {
+    const bj = beijingParts();
+    const quiet = isQuietHours(bj);
+    console.log('Cron 触发：北京时间 ' + bj.date + ' ' + pad2(bj.hour) + ':' + pad2(bj.minute) +
+      (quiet ? '（静默时段，仅更新网站不推送）' : '（非静默时段）'));
     try {
       const backoff = await loadBackoff(env);
       const degraded = Date.now() < backoff.until;
@@ -383,54 +456,115 @@ export default {
       const timeoutMs = degraded ? 12000 : FETCH_TIMEOUT;
       let originFail = 0;
 
+      // 1. 主动抓列表并覆盖缓存 → 网站打开即见最新，静默时段也一样
       let list;
       try {
-        list = await fetchAndCache(new URL(LIST_URL), tries, timeoutMs, true);
+        list = await fetchAndCache(new URL(LIST_URL), tries, timeoutMs, false);
       } catch (e) {
         originFail++;
         throw e;
       }
+      const stubs = parseListStubs(list.text);
+      if (!stubs.length) throw new Error('列表页无有效帖子');
+      const stubByTid = new Map(stubs.map(s => [s.tid, s]));
+      console.log('列表刷新完成：' + stubs.length + ' 帖（源站直抓，已覆盖缓存）');
 
-      const ids = [...new Set([...list.text.matchAll(/<tbody id="normalthread_(\d+)">/g)].map(m => m[1]))];
-      const state = await pickFreshIds(env, list.text);
-      const freshIds = state ? state.freshIds : [];
-      if (state && !freshIds.length) console.log('无待推送新帖');
+      if (!hasTargets(env)) {
+        console.log('未配置 WxPusher 收件人（SPT 或 appToken+UID），仅更新网站缓存');
+        await updateBackoff(env, backoff, originFail, degraded);
+        return;
+      }
 
-      // 无新 tid 时跳过详情抓取（约省 75% 源站请求）；有新 tid 才串行抓对应详情
-      const detailTexts = new Map();
-      const need = [...new Set([...freshIds, ...ids.slice(0, PREWARM_DETAILS)])];
-      if (need.length) {
-        for (const tid of need) {
+      // 2. 读取三类状态；任一读取失败则只更新网站，不推送，避免重复
+      const processed = await loadSet(env, PROCESSED_KEY);
+      const pushed = await loadSet(env, KV_KEY);
+      const pending = await loadSet(env, PENDING_KEY);
+      if (processed === null || pushed === null || pending === null) {
+        console.error('KV 状态读取失败，跳过推送避免重复');
+        await updateBackoff(env, backoff, originFail, degraded);
+        return;
+      }
+
+      const fresh = stubs.filter(s => Number(s.tid) > BASELINE_MAX_TID && !processed.has(s.tid));
+      if (fresh.length) {
+        fresh.forEach(s => processed.add(s.tid));
+        await saveSet(env, PROCESSED_KEY, processed);
+        console.log('发现新帖 ' + fresh.length + ' 条：' + fresh.map(s => s.tid).join(','));
+      }
+
+      // 3. 静默时段：新帖入夜间汇总队列，不发任何 WxPusher 推送
+      if (quiet) {
+        if (fresh.length) {
+          fresh.forEach(s => pending.add(s.tid));
+          await saveSet(env, PENDING_KEY, pending);
+          console.log('静默时段：' + fresh.length + ' 条已记入夜间汇总队列（网站可见，不推送）');
+        }
+        console.log('预热完成：列表 + 0 条详情（静默，仅更新网站）');
+        await updateBackoff(env, backoff, originFail, degraded);
+        return;
+      }
+
+      // 4. 07:00 档（或当天汇总失败后的补发）：把 07:00 当轮新帖也并入队列并汇总成一条
+      const lastDigest = await env.SRVF_STATE.get(DIGEST_KEY);
+      if (bj.hour === 7 && lastDigest !== bj.date && fresh.length) {
+        fresh.forEach(s => pending.add(s.tid));
+        await saveSet(env, PENDING_KEY, pending);
+      }
+      if (lastDigest !== bj.date && pending.size) {
+        const digestIds = [...pending].filter(tid => !pushed.has(tid));
+        if (digestIds.length) {
+          const digestItems = digestIds.map(tid => stubByTid.get(tid) || {
+            tid, title: '（活动帖 ' + tid + '）', post_date: '',
+            post_url: ORIGIN + '/forum.php?mod=viewthread&tid=' + tid,
+          });
+          const msg = buildDigestMessage(digestItems);
           try {
-            const r = await fetchAndCache(new URL(ORIGIN + '/forum.php?mod=viewthread&tid=' + tid), tries, timeoutMs, true);
-            detailTexts.set(tid, r.text);
+            const r = await sendPush(env, msg, LIST_PAGE);
+            if (r.ok) {
+              digestIds.forEach(tid => { pushed.add(tid); pending.delete(tid); });
+              await saveSet(env, KV_KEY, pushed);
+              await saveSet(env, PENDING_KEY, pending);
+              await env.SRVF_STATE.put(DIGEST_KEY, bj.date);
+              console.log('夜间汇总推送完成：' + digestIds.length + ' 条（1 条汇总消息）');
+            } else {
+              console.error('夜间汇总推送失败 code=' + r.code + ' msg=' + r.msg + '，保留队列下轮重试');
+            }
           } catch (e) {
-            originFail++;
-            console.error('详情抓取失败 tid=' + tid + '：' + e);
+            console.error('夜间汇总推送异常：' + e + '，保留队列下轮重试');
           }
+        } else {
+          await env.SRVF_STATE.put(DIGEST_KEY, bj.date);
+          console.log('夜间汇总：积压帖均已推送，无需重复汇总');
         }
       }
-      console.log('预热完成：列表 + ' + detailTexts.size + '/' + need.length + ' 条详情' +
-        (degraded ? '（退避模式）' : (need.length ? '' : '，无新帖')));
-      if (state && freshIds.length) {
-        await pushNewPosts(freshIds, state.pushed, detailTexts, env);
-      }
 
-      // 连续失败时退避：5 / 10 / 20 / 30 分钟内降为 1 轮 12s 超时，成功后清零
-      if (originFail === 0) {
-        if (backoff.consecutive) await saveBackoff(env, { consecutive: 0, until: 0 });
+      // 5. 白天逐条即时推送：排除已推送与夜间汇总队列，失败不写 pushed 下轮再试
+      const toPush = stubs
+        .filter(s => Number(s.tid) > BASELINE_MAX_TID && !pushed.has(s.tid) && !pending.has(s.tid))
+        .slice(0, MAX_PUSH_PER_CRON);
+      if (!toPush.length) {
+        console.log('无待推送新帖');
       } else {
-        const n = Math.min(backoff.consecutive + 1, 4);
-        const wait = Math.min(300000 * Math.pow(2, n - 1), 1800000);
-        await saveBackoff(env, { consecutive: n, until: Date.now() + wait });
-        console.log('源站失败 ' + originFail + ' 次，退避 ' + Math.round(wait / 60000) + ' 分钟（降低重试）');
+        const detailTexts = new Map();
+        for (const s of toPush) {
+          try {
+            const r = await fetchAndCache(new URL(s.post_url), tries, timeoutMs, true);
+            detailTexts.set(s.tid, r.text);
+          } catch (e) {
+            originFail++;
+            console.error('详情抓取失败 tid=' + s.tid + '：' + e);
+          }
+        }
+        console.log('预热完成：列表 + ' + detailTexts.size + '/' + toPush.length + ' 条详情');
+        await pushNewPosts(toPush, pushed, detailTexts, env);
       }
+      await updateBackoff(env, backoff, originFail, degraded);
     } catch (e) {
       console.error('预热/推送失败：' + e);
       try {
         const b = await loadBackoff(env);
-        const n = Math.min(b.consecutive + 1, 4);
-        const wait = Math.min(300000 * Math.pow(2, n - 1), 1800000);
+        const n = Math.min(b.consecutive + 1, 3);
+        const wait = Math.min(30 * 60000 * Math.pow(2, n - 1), 120 * 60000);
         await saveBackoff(env, { consecutive: n, until: Date.now() + wait });
       } catch {}
     }
