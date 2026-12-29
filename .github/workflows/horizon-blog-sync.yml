@@ -1,0 +1,39 @@
+name: Sync Horizon Digest to Blog
+
+on:
+  schedule:
+    # UTC 20:40 = 北京时间次日 04:40，等 Horizon 04:00 生成并发布完再同步
+    - cron: '40 20 * * *'
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout site repo
+        uses: actions/checkout@v6
+
+      - name: Checkout Horizon gh-pages (published digests)
+        uses: actions/checkout@v6
+        with:
+          repository: BD7OVY/Horizon
+          ref: gh-pages
+          path: horizon-site
+
+      - name: Generate blog posts and update index
+        run: python3 blog_sync.py
+
+      - name: Commit and push
+        run: |
+          git add blog/
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Blog: sync Horizon digest $(date -u +%F)"
+          git push
