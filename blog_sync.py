@@ -227,10 +227,16 @@ def main():
     for date, path in found[:MAX_IMPORT]:
         md = open(path, encoding="utf-8").read()
         post_path = os.path.join(blog_dir, f"horizon-{date}.html")
-        if not os.path.isfile(post_path):
+        content = make_post(date, md)
+        try:
+            old = open(post_path, encoding="utf-8").read()
+        except FileNotFoundError:
+            old = None
+        # 内容变了就覆盖（简报可能被同日重跑覆盖），内容不变则不写，保持幂等
+        if old != content:
             with open(post_path, "w", encoding="utf-8") as f:
-                f.write(make_post(date, md))
-            print("created", os.path.basename(post_path))
+                f.write(content)
+            print("updated" if old is not None else "created", os.path.basename(post_path))
         horizon_entries.append(summary_meta(date, md))
 
     new_index = update_index(index_text, horizon_entries)
