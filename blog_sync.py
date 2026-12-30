@@ -195,7 +195,8 @@ def update_index(index_text, horizon_entries):
     for blk in existing:
         href = re.search(r'href="([^"]+)"', blk)
         dm = re.search(r'pi-date">(\d{4}-\d{2}-\d{2})', blk)
-        if href:
+        # horizon-* 是本脚本生成的，每次重建时全部丢弃，只保留博客原有文章
+        if href and not os.path.basename(href.group(1)).startswith("horizon-"):
             others.append((dm.group(1) if dm else "0000-00-00", blk.strip()))
     others.sort(reverse=True)
 
