@@ -2,8 +2,9 @@ name: Sync Horizon Digest to Blog
 
 on:
   schedule:
-    # UTC 20:40 = 北京时间次日 04:40，等 Horizon 04:00 生成并发布完再同步
-    - cron: '40 20 * * *'
+    # UTC 20:15 = 北京时间次日 04:15，等 Horizon 02:37 生成并发布完再同步
+    # 避开整点高峰，分钟用非 0 值
+    - cron: '15 20 * * *'
   workflow_dispatch:
 
 jobs:
